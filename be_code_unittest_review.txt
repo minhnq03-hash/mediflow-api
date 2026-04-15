@@ -1,0 +1,572 @@
+========== spec/factories/audit_logs.rb ==========
+FactoryBot.define do
+  factory :audit_log do
+    user { nil }
+    clinic { nil }
+    action { "MyString" }
+    resource_type { "MyString" }
+    resource_id { 1 }
+    changes_data { "" }
+    ip_address { "MyString" }
+    user_agent { "MyString" }
+  end
+end
+
+========== spec/factories/clinics.rb ==========
+FactoryBot.define do
+  factory :clinic do
+    name { "MyString" }
+    slug { "MyString" }
+    phone { "MyString" }
+    email { "MyString" }
+    address { "MyString" }
+    city { "MyString" }
+    description { "MyText" }
+    logo { "MyString" }
+    status { 1 }
+    settings { "" }
+    deleted_at { "2026-04-14 16:19:28" }
+  end
+end
+
+========== spec/factories/clinic_working_hours.rb ==========
+FactoryBot.define do
+  factory :clinic_working_hour do
+    clinic { nil }
+    day_of_week { 1 }
+    open_time { "2026-04-14 16:57:40" }
+    close_time { "2026-04-14 16:57:40" }
+    is_closed { false }
+    deleted_at { "2026-04-14 16:57:40" }
+  end
+end
+
+========== spec/factories/departments.rb ==========
+FactoryBot.define do
+  factory :department do
+    clinic { nil }
+    name { "MyString" }
+    code { "MyString" }
+    description { "MyText" }
+    status { 1 }
+    deleted_at { "2026-04-14 16:20:45" }
+  end
+end
+
+========== spec/factories/doctor_profiles.rb ==========
+FactoryBot.define do
+  factory :doctor_profile do
+    user { nil }
+    clinic { nil }
+    department { nil }
+    specialization { "MyString" }
+    license_number { "MyString" }
+    years_of_experience { 1 }
+    education { "MyText" }
+    bio { "MyText" }
+    consultation_fee { "9.99" }
+    status { 1 }
+  end
+end
+
+========== spec/factories/jwt_denylists.rb ==========
+FactoryBot.define do
+  factory :jwt_denylist do
+    jti { "MyString" }
+    exp { "2026-04-14 16:42:32" }
+  end
+end
+
+========== spec/factories/login_histories.rb ==========
+FactoryBot.define do
+  factory :login_history do
+    user { nil }
+    ip_address { "MyString" }
+    user_agent { "MyString" }
+    device_type { "MyString" }
+    browser { "MyString" }
+    os { "MyString" }
+    sign_in_at { "2026-04-15 14:25:00" }
+    sign_out_at { "2026-04-15 14:25:00" }
+  end
+end
+
+========== spec/factories/notifications.rb ==========
+FactoryBot.define do
+  factory :notification do
+    recipient { nil }
+    type { "" }
+    params { "" }
+    read_at { "2026-04-14 16:40:24" }
+  end
+end
+
+========== spec/factories/patient_profiles.rb ==========
+FactoryBot.define do
+  factory :patient_profile do
+    user { nil }
+    blood_type { "MyString" }
+    allergies { "MyText" }
+    chronic_diseases { "MyText" }
+    emergency_contact_name { "MyString" }
+    emergency_contact_phone { "MyString" }
+    insurance_number { "MyString" }
+    insurance_provider { "MyString" }
+    notes { "MyText" }
+  end
+end
+
+========== spec/factories/roles.rb ==========
+FactoryBot.define do
+  factory :role do
+    
+  end
+end
+
+========== spec/factories/rooms.rb ==========
+FactoryBot.define do
+  factory :room do
+    clinic { nil }
+    department { nil }
+    name { "MyString" }
+    room_number { "MyString" }
+    room_type { 1 }
+    status { 1 }
+    deleted_at { "2026-04-14 16:57:34" }
+  end
+end
+
+========== spec/factories/users.rb ==========
+# frozen_string_literal: true
+
+FactoryBot.define do
+  factory :user do
+    first_name { Faker::Name.first_name }
+    last_name  { Faker::Name.last_name }
+    email      { Faker::Internet.unique.email }
+    password   { 'password123' }
+    password_confirmation { 'password123' }
+    phone      { "09#{Faker::Number.number(digits: 8)}" }
+    status     { :active }
+    gender     { :male }
+
+    trait :super_admin do
+      after(:create) { |user| user.add_role(:super_admin) }
+    end
+
+    trait :admin do
+      after(:create) { |user| user.add_role(:admin) }
+      association :clinic
+    end
+
+    trait :doctor do
+      after(:create) { |user| user.add_role(:doctor) }
+      association :clinic
+    end
+
+    trait :patient do
+      after(:create) { |user| user.add_role(:patient) }
+    end
+
+    trait :nurse do
+      after(:create) { |user| user.add_role(:nurse) }
+      association :clinic
+    end
+  end
+end
+========== spec/models/audit_log_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe AuditLog, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/clinic_spec.rb ==========
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe Clinic, type: :model do
+  subject(:clinic) { build(:clinic) }
+
+  describe 'associations' do
+    it { should have_many(:users) }
+    it { should have_many(:departments).dependent(:destroy) }
+    it { should have_many(:doctor_profiles).dependent(:destroy) }
+  end
+
+  describe 'validations' do
+    it { should validate_presence_of(:name) }
+    it { should validate_uniqueness_of(:slug) }
+  end
+
+  describe 'callbacks' do
+    describe '#generate_slug' do
+      it 'auto generates slug from name' do
+        clinic = create(:clinic, name: 'My Clinic')
+        expect(clinic.slug).to be_present
+        expect(clinic.slug).to match(/\A[a-z0-9-]+\z/)
+      end
+
+      it 'generates unique slug on conflict' do
+        create(:clinic, name: 'Same Name', slug: 'same-name')
+        clinic2 = create(:clinic, name: 'Same Name')
+        expect(clinic2.slug).not_to eq('same-name')
+      end
+    end
+  end
+
+  describe '#full_address' do
+    it 'combines address and city' do
+      clinic.address = '123 Main St'
+      clinic.city = 'HCM'
+      expect(clinic.full_address).to eq('123 Main St, HCM')
+    end
+  end
+end
+========== spec/models/clinic_working_hour_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe ClinicWorkingHour, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/department_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe Department, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/doctor_profile_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe DoctorProfile, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/jwt_denylist_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe JwtDenylist, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/login_history_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe LoginHistory, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/notification_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe Notification, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/patient_profile_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe PatientProfile, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/role_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe Role, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/room_spec.rb ==========
+require 'rails_helper'
+
+RSpec.describe Room, type: :model do
+  pending "add some examples to (or delete) #{__FILE__}"
+end
+
+========== spec/models/user_spec.rb ==========
+# frozen_string_literal: true
+
+require 'rails_helper'
+
+RSpec.describe User, type: :model do
+  subject(:user) { build(:user) }
+
+  # ─── Associations ──────────────────────────────
+  describe 'associations' do
+    it { should belong_to(:clinic).optional }
+    it { should have_one(:doctor_profile) }
+    it { should have_one(:patient_profile) }
+  end
+
+  # ─── Validations ───────────────────────────────
+  describe 'validations' do
+    it { should validate_presence_of(:first_name) }
+    it { should validate_presence_of(:last_name) }
+    it { should validate_presence_of(:email) }
+    it { should validate_uniqueness_of(:email).case_insensitive }
+  end
+
+  # ─── Enums ─────────────────────────────────────
+  describe 'enums' do
+    it { should define_enum_for(:gender).with_values(male: 0, female: 1, other: 2) }
+    it { should define_enum_for(:status).with_values(active: 0, inactive: 1, suspended: 2, pending: 3) }
+  end
+
+  # ─── Instance Methods ──────────────────────────
+  describe '#full_name' do
+    it 'returns first and last name' do
+      user.first_name = 'John'
+      user.last_name = 'Doe'
+      expect(user.full_name).to eq('John Doe')
+    end
+  end
+
+  describe '#primary_role' do
+    it 'returns the highest role' do
+      user = create(:user, :doctor)
+      expect(user.primary_role).to eq('doctor')
+    end
+  end
+
+  describe '#admin?' do
+    context 'when user has admin role' do
+      it 'returns true' do
+        user = create(:user, :admin)
+        expect(user.admin?).to be true
+      end
+    end
+
+    context 'when user has no admin role' do
+      it 'returns false' do
+        user = create(:user)
+        expect(user.admin?).to be false
+      end
+    end
+  end
+
+  # ─── Callbacks ─────────────────────────────────
+  describe 'callbacks' do
+    it 'assigns patient role by default' do
+      user = create(:user)
+      expect(user.has_role?(:patient)).to be true
+    end
+  end
+
+  # ─── Soft Delete ───────────────────────────────
+  describe '#soft_delete!' do
+    it 'sets deleted_at timestamp' do
+      user = create(:user)
+      expect { user.soft_delete! }.to change { user.deleted_at }.from(nil)
+    end
+  end
+end
+========== spec/rails_helper.rb ==========
+# This file is copied to spec/ when you run 'rails generate rspec:install'
+require 'spec_helper'
+ENV['RAILS_ENV'] ||= 'test'
+require_relative '../config/environment'
+# Prevent database truncation if the environment is production
+abort("The Rails environment is running in production mode!") if Rails.env.production?
+require 'rspec/rails'
+require 'factory_bot_rails'
+require 'shoulda/matchers'
+require 'database_cleaner/active_record'
+Dir[Rails.root.join('spec/support/**/*.rb')].sort.each { |f| require f }
+
+# Add additional requires below this line. Rails is not loaded until this point!
+
+# Requires supporting ruby files with custom matchers and macros, etc, in
+# spec/support/ and its subdirectories. Files matching `spec/**/*_spec.rb` are
+# run as spec files by default. This means that files in spec/support that end
+# in _spec.rb will both be required and run as specs, causing the specs to be
+# run twice. It is recommended that you do not name files matching this glob to
+# end with _spec.rb. You can configure this pattern with the --pattern
+# option on the command line or in ~/.rspec, .rspec or `.rspec-local`.
+#
+# The following line is provided for convenience purposes. It has the downside
+# of increasing the boot-up time by auto-requiring all files in the support
+# directory. Alternatively, in the individual `*_spec.rb` files, manually
+# require only the support files necessary.
+#
+# Rails.root.glob('spec/support/**/*.rb').sort_by(&:to_s).each { |f| require f }
+
+# Checks for pending migrations and applies them before tests are run.
+# If you are not using ActiveRecord, you can remove these lines.
+begin
+  ActiveRecord::Migration.maintain_test_schema!
+rescue ActiveRecord::PendingMigrationError => e
+  abort e.to_s.strip
+end
+RSpec.configure do |config|
+  # Remove this line if you're not using ActiveRecord or ActiveRecord fixtures
+  config.fixture_paths = [
+    Rails.root.join('spec/fixtures')
+  ]
+
+  config.use_transactional_fixtures = false
+  config.infer_spec_type_from_file_location!
+  config.filter_rails_from_backtrace!
+
+  config.include FactoryBot::Syntax::Methods
+  config.include Devise::Test::IntegrationHelpers, type: :request
+  config.include RequestHelpers, type: :request
+
+  # Database cleaner
+  config.before(:suite) do
+    DatabaseCleaner.strategy = :transaction
+    DatabaseCleaner.clean_with(:truncation)
+  end
+
+  config.around(:each) do |example|
+    DatabaseCleaner.cleaning { example.run }
+  end
+end
+
+
+Shoulda::Matchers.configure do |config|
+  config.integrate do |with|
+    with.test_framework :rspec
+    with.library :rails
+  end
+end
+
+========== spec/spec_helper.rb ==========
+# This file was generated by the `rails generate rspec:install` command. Conventionally, all
+# specs live under a `spec` directory, which RSpec adds to the `$LOAD_PATH`.
+# The generated `.rspec` file contains `--require spec_helper` which will cause
+# this file to always be loaded, without a need to explicitly require it in any
+# files.
+#
+# Given that it is always loaded, you are encouraged to keep this file as
+# light-weight as possible. Requiring heavyweight dependencies from this file
+# will add to the boot time of your test suite on EVERY test run, even for an
+# individual file that may not need all of that loaded. Instead, consider making
+# a separate helper file that requires the additional dependencies and performs
+# the additional setup, and require it from the spec files that actually need
+# it.
+#
+# See https://rubydoc.info/gems/rspec-core/RSpec/Core/Configuration
+require 'simplecov'
+SimpleCov.start 'rails' do
+  add_filter '/spec/'
+  add_filter '/config/'
+  minimum_coverage 80
+end
+RSpec.configure do |config|
+  # rspec-expectations config goes here. You can use an alternate
+  # assertion/expectation library such as wrong or the stdlib/minitest
+  # assertions if you prefer.
+  config.expect_with :rspec do |expectations|
+    # This option will default to `true` in RSpec 4. It makes the `description`
+    # and `failure_message` of custom matchers include text for helper methods
+    # defined using `chain`, e.g.:
+    #     be_bigger_than(2).and_smaller_than(4).description
+    #     # => "be bigger than 2 and smaller than 4"
+    # ...rather than:
+    #     # => "be bigger than 2"
+    expectations.include_chain_clauses_in_custom_matcher_descriptions = true
+  end
+
+  # rspec-mocks config goes here. You can use an alternate test double
+  # library (such as bogus or mocha) by changing the `mock_with` option here.
+  config.mock_with :rspec do |mocks|
+    # Prevents you from mocking or stubbing a method that does not exist on
+    # a real object. This is generally recommended, and will default to
+    # `true` in RSpec 4.
+    mocks.verify_partial_doubles = true
+  end
+
+  # This option will default to `:apply_to_host_groups` in RSpec 4 (and will
+  # have no way to turn it off -- the option exists only for backwards
+  # compatibility in RSpec 3). It causes shared context metadata to be
+  # inherited by the metadata hash of host groups and examples, rather than
+  # triggering implicit auto-inclusion in groups with matching metadata.
+  config.shared_context_metadata_behavior = :apply_to_host_groups
+
+# The settings below are suggested to provide a good initial experience
+# with RSpec, but feel free to customize to your heart's content.
+=begin
+  # This allows you to limit a spec run to individual examples or groups
+  # you care about by tagging them with `:focus` metadata. When nothing
+  # is tagged with `:focus`, all examples get run. RSpec also provides
+  # aliases for `it`, `describe`, and `context` that include `:focus`
+  # metadata: `fit`, `fdescribe` and `fcontext`, respectively.
+  config.filter_run_when_matching :focus
+
+  # Allows RSpec to persist some state between runs in order to support
+  # the `--only-failures` and `--next-failure` CLI options. We recommend
+  # you configure your source control system to ignore this file.
+  config.example_status_persistence_file_path = "spec/examples.txt"
+
+  # Limits the available syntax to the non-monkey patched syntax that is
+  # recommended. For more details, see:
+  # https://rspec.info/features/3-12/rspec-core/configuration/zero-monkey-patching-mode/
+  config.disable_monkey_patching!
+
+  # Many RSpec users commonly either run the entire suite or an individual
+  # file, and it's useful to allow more verbose output when running an
+  # individual spec file.
+  if config.files_to_run.one?
+    # Use the documentation formatter for detailed output,
+    # unless a formatter has already been configured
+    # (e.g. via a command-line flag).
+    config.default_formatter = "doc"
+  end
+
+  # Print the 10 slowest examples and example groups at the
+  # end of the spec run, to help surface which specs are running
+  # particularly slow.
+  config.profile_examples = 10
+
+  # Run specs in random order to surface order dependencies. If you find an
+  # order dependency and want to debug it, you can fix the order by providing
+  # the seed, which is printed after each run.
+  #     --seed 1234
+  config.order = :random
+
+  # Seed global randomization in this process using the `--seed` CLI option.
+  # Setting this allows you to use `--seed` to deterministically reproduce
+  # test failures related to randomization by passing the same `--seed` value
+  # as the one that triggered the failure.
+  Kernel.srand config.seed
+=end
+end
+
+========== spec/support/factory_helpers.rb ==========
+# frozen_string_literal: true
+
+module FactoryHelpers
+  def create_user_with_role(role, **attrs)
+    user = create(:user, attrs)
+    user.add_role(role)
+    user
+  end
+end
+
+RSpec.configure do |config|
+  config.include FactoryHelpers
+end
+========== spec/support/request_helpers.rb ==========
+# frozen_string_literal: true
+
+module RequestHelpers
+  def auth_headers(user)
+    post '/api/v1/auth/sign_in', params: {
+      user: {
+        email: user.email,
+        password: 'password123'
+      }
+    }, as: :json
+
+    token = response.headers['Authorization']
+    { 'Authorization' => token, 'Content-Type' => 'application/json' }
+  end
+
+  def json_body
+    JSON.parse(response.body, symbolize_names: true)
+  end
+end

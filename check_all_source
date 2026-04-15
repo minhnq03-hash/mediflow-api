@@ -1,0 +1,9 @@
+# Tạo file tổng hợp toàn bộ code BE
+find app -name "*.rb" | sort | while read f; do
+  echo "========== $f =========="
+  cat "$f"
+  echo ""
+done > be_code_review.txt
+
+# Xem file
+cat be_code_review.txt

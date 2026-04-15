@@ -1,0 +1,2107 @@
+========== app/channels/application_cable/channel.rb ==========
+# frozen_string_literal: true
+
+module ApplicationCable
+  class Channel < ActionCable::Channel::Base
+  end
+end
+========== app/channels/application_cable/connection.rb ==========
+# frozen_string_literal: true
+
+module ApplicationCable
+  class Connection < ActionCable::Connection::Base
+    identified_by :current_user
+
+    def connect
+      self.current_user = find_verified_user
+      logger.add_tags "ActionCable", "User #{current_user.id}"
+    end
+
+    private
+
+    def find_verified_user
+      token = request.params[:token] ||
+              request.headers['Authorization']&.split(' ')&.last
+
+      return reject_unauthorized_connection unless token
+
+      decoded = JWT.decode(
+        token,
+        ENV.fetch('DEVISE_JWT_SECRET_KEY'),
+        true,
+        algorithm: 'HS256'
+      ).first
+
+      user = User.find_by(id: decoded['sub'])
+      user || reject_unauthorized_connection
+    rescue JWT::DecodeError => e
+      Rails.logger.warn "[ActionCable] JWT decode failed: #{e.message}"
+      reject_unauthorized_connection
+    end
+  end
+end
+========== app/controllers/api/v1/auth/omniauth_callbacks_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class OmniauthCallbacksController < Devise::OmniauthCallbacksController
+        skip_before_action :authenticate_user!, raise: false
+        skip_before_action :set_current_user,   raise: false
+        skip_before_action :set_request_id,     raise: false
+        skip_before_action :log_request,        raise: false
+
+        def google_oauth2
+          result = Auth::OauthService.call(
+            auth_data: request.env['omniauth.auth']
+          )
+
+          if result.success?
+            user  = result.data
+            token = generate_jwt(user)
+
+            Rails.logger.info "[OAuth] Google sign in: #{user.email}"
+
+            render json: {
+              success: true,
+              message: 'Signed in with Google successfully',
+              data:    UserSerializer.render_as_hash(user, view: :with_roles),
+              token:   token
+            }, status: :ok
+          else
+            render json: {
+              success: false,
+              message: 'Google authentication failed',
+              errors:  result.errors,
+              code:    'OAUTH_FAILED'
+            }, status: :unauthorized
+          end
+        end
+
+        def failure
+          render json: {
+            success: false,
+            message: 'OAuth authentication failed',
+            code:    'OAUTH_FAILED'
+          }, status: :unauthorized
+        end
+
+        private
+
+        def generate_jwt(user)
+          payload = {
+            'sub'   => user.id,
+            'email' => user.email,
+            'role'  => user.primary_role,
+            'iat'   => Time.current.to_i,
+            'exp'   => 24.hours.from_now.to_i
+          }
+
+          JWT.encode(
+            payload,
+            ENV.fetch('DEVISE_JWT_SECRET_KEY'),
+            'HS256'
+          )
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/auth/passwords_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class PasswordsController < Devise::PasswordsController
+        respond_to :json
+        skip_before_action :authenticate_user!, raise: false
+        skip_before_action :set_current_user,   raise: false
+        skip_before_action :set_request_id,     raise: false
+        # POST /api/v1/auth/password - send reset email
+        def create
+          self.resource = resource_class.send_reset_password_instructions(resource_params)
+
+          if successfully_sent?(resource)
+            render json: {
+              success: true,
+              message: 'Password reset instructions sent to your email'
+            }, status: :ok
+          else
+            render json: {
+              success: false,
+              errors: resource.errors.full_messages,
+              code: 'EMAIL_NOT_FOUND'
+            }, status: :unprocessable_entity
+          end
+        end
+
+        # PUT /api/v1/auth/password - reset password
+        def update
+          self.resource = resource_class.reset_password_by_token(resource_params)
+
+          if resource.errors.empty?
+            render json: {
+              success: true,
+              message: 'Password updated successfully'
+            }, status: :ok
+          else
+            render json: {
+              success: false,
+              errors: resource.errors.full_messages,
+              code: 'RESET_FAILED'
+            }, status: :unprocessable_entity
+          end
+        end
+
+        private
+
+        def resource_params
+          params.require(:user).permit(:email, :password, :password_confirmation, :reset_password_token)
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/auth/registrations_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class RegistrationsController < Devise::RegistrationsController
+        respond_to :json
+        skip_before_action :authenticate_user!, raise: false
+        skip_before_action :set_current_user,   raise: false
+        skip_before_action :set_request_id,     raise: false
+        # POST /api/v1/auth/sign_up
+        def create
+          build_resource(sign_up_params)
+
+          if resource.save
+            Rails.logger.info "[Auth] New registration: #{resource.email}"
+            render json: {
+              success: true,
+              message: 'Registration successful. Please check your email to verify.',
+              data: UserSerializer.render_as_hash(resource, view: :with_roles)
+            }, status: :created
+          else
+            Rails.logger.warn "[Auth] Registration failed: #{resource.errors.full_messages}"
+            render json: {
+              success: false,
+              message: 'Registration failed',
+              errors: resource.errors.full_messages,
+              code: 'VALIDATION_ERROR'
+            }, status: :unprocessable_entity
+          end
+        end
+
+        private
+
+        def sign_up_params
+          params.require(:user).permit(
+            :email,
+            :password,
+            :password_confirmation,
+            :first_name,
+            :last_name,
+            :phone,
+            :date_of_birth,
+            :gender
+          )
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/auth/sessions_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class SessionsController < Devise::SessionsController
+        respond_to :json
+
+        skip_before_action :authenticate_user!, raise: false
+        skip_before_action :set_current_user,   raise: false
+        skip_before_action :set_request_id,     raise: false
+        skip_before_action :log_request,        raise: false
+
+        # ✅ Bỏ override create - dùng super hoàn toàn
+        # Devise tự handle authentication qua warden
+        def create
+          super do |resource|
+            Rails.logger.info "[Auth] Sign in success: #{resource.email}"
+            LoginHistory.log_sign_in(resource, request)
+          end
+        end
+
+        def destroy
+          LoginHistory.log_sign_out(current_user) if current_user
+          Rails.logger.info "[Auth] Sign out"
+          super
+        end
+
+        private
+
+        # ✅ Devise gọi method này sau khi authenticate
+        def respond_with(resource, _opts = {})
+          if resource.persisted?
+            render json: {
+              success: true,
+              message: 'Signed in successfully',
+              data: UserSerializer.render_as_hash(resource, view: :with_roles)
+            }, status: :ok
+          else
+            render json: {
+              success: false,
+              message: 'Invalid email or password',
+              errors: ['Invalid email or password'],
+              code: 'INVALID_CREDENTIALS'
+            }, status: :unauthorized
+          end
+        end
+
+        def respond_to_on_destroy
+          render json: {
+            success: true,
+            message: 'Signed out successfully'
+          }, status: :ok
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/auth/tokens_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class TokensController < BaseController
+        skip_before_action :authenticate_user!, raise: false
+
+        # POST /api/v1/auth/refresh
+        def refresh
+          token = request.headers['Authorization']&.split(' ')&.last
+
+          unless token
+            return render_error(
+              errors: ['Token is required'],
+              status: :unauthorized,
+              code:   'TOKEN_REQUIRED'
+            )
+          end
+
+          result = Auth::RefreshTokenService.call(token: token)
+
+          if result.success?
+            response.headers['Authorization'] = "Bearer #{result.data[:token]}"
+            render_success(
+              data:    UserSerializer.render_as_hash(result.data[:user], view: :with_roles),
+              message: 'Token refreshed successfully'
+            )
+          else
+            render_error(
+              errors: result.errors,
+              status: :unauthorized,
+              code:   'TOKEN_REFRESH_FAILED'
+            )
+          end
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/auth/two_factors_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    module Auth
+      class TwoFactorsController < BaseController
+        # POST /api/v1/auth/2fa/generate
+        def generate
+          result = Auth::TwoFactorService.call(
+            action: :generate,
+            user:   current_user
+          )
+
+          if result.success?
+            render_success(message: 'OTP sent to your email')
+          else
+            render_error(errors: result.errors)
+          end
+        end
+
+        # POST /api/v1/auth/2fa/verify
+        def verify
+          result = Auth::TwoFactorService.call(
+            action: :verify,
+            user:   current_user,
+            code:   params[:code]
+          )
+
+          if result.success?
+            render_success(message: '2FA enabled successfully')
+          else
+            render_error(errors: result.errors)
+          end
+        end
+
+        # DELETE /api/v1/auth/2fa/disable
+        def disable
+          result = Auth::TwoFactorService.call(
+            action: :disable,
+            user:   current_user
+          )
+
+          if result.success?
+            render_success(message: '2FA disabled')
+          else
+            render_error(errors: result.errors)
+          end
+        end
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/base_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    class BaseController < ApplicationController
+      include Pagy::Backend
+
+      before_action :log_request
+
+      private
+
+      def log_request
+        Rails.logger.info(
+          "[API] #{request.method} #{request.path} | " \
+          "User: #{current_user&.id} | " \
+          "IP: #{request.remote_ip} | " \
+          "Params: #{filtered_params}"
+        )
+      end
+
+      def filtered_params
+        request.parameters
+               .except('controller', 'action', 'format')
+               .to_s
+               .truncate(200)
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/clinics_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    class ClinicsController < BaseController
+      before_action :set_clinic, only: %i[show update destroy]
+
+      # GET /api/v1/clinics
+      def index
+        authorize Clinic
+
+        clinics = policy_scope(Clinic)
+                  .not_deleted
+                  .ordered
+
+        clinics = clinics.search_by_name(params[:q]) if params[:q].present?
+        clinics = clinics.where(status: params[:status]) if params[:status].present?
+
+        render_paginated(clinics, serializer: ClinicSerializer)
+      end
+
+      # GET /api/v1/clinics/:id
+      def show
+        authorize @clinic
+
+        render_success(
+          data: ClinicSerializer.render_as_hash(@clinic, view: :detailed)
+        )
+      end
+
+      # POST /api/v1/clinics
+      def create
+        authorize Clinic
+
+        clinic = Clinic.new(clinic_params)
+
+        if clinic.save
+          Rails.logger.info "[Clinic] Created: #{clinic.id} by User: #{current_user.id}"
+          render_success(
+            data: ClinicSerializer.render_as_hash(clinic),
+            message: 'Clinic created successfully',
+            status: :created
+          )
+        else
+          render_error(errors: clinic.errors.full_messages)
+        end
+      end
+
+      # PATCH /api/v1/clinics/:id
+      def update
+        authorize @clinic
+
+        if @clinic.update(clinic_params)
+          Rails.logger.info "[Clinic] Updated: #{@clinic.id} by User: #{current_user.id}"
+          render_success(
+            data: ClinicSerializer.render_as_hash(@clinic),
+            message: 'Clinic updated successfully'
+          )
+        else
+          render_error(errors: @clinic.errors.full_messages)
+        end
+      end
+
+      # DELETE /api/v1/clinics/:id
+      def destroy
+        authorize @clinic
+
+        @clinic.soft_delete!
+        Rails.logger.info "[Clinic] Deleted: #{@clinic.id} by User: #{current_user.id}"
+        render_success(message: 'Clinic deleted successfully')
+      end
+
+      private
+
+      def set_clinic
+        @clinic = Clinic.not_deleted.find(params[:id])
+      end
+
+      def clinic_params
+        params.require(:clinic).permit(
+          :name,
+          :phone,
+          :email,
+          :address,
+          :city,
+          :description,
+          :status,
+          settings: {}
+        )
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/departments_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    class DepartmentsController < BaseController
+      before_action :set_clinic
+      before_action :set_department, only: %i[show update destroy]
+
+      # GET /api/v1/clinics/:clinic_id/departments
+      def index
+        departments = @clinic.departments
+                             .not_deleted
+                             .ordered
+                             .includes(:doctor_profiles)
+
+        render_success(
+          data: DepartmentSerializer.render_as_hash(departments)
+        )
+      end
+
+      # GET /api/v1/clinics/:clinic_id/departments/:id
+      def show
+        render_success(
+          data: DepartmentSerializer.render_as_hash(@department, view: :detailed)
+        )
+      end
+
+      # POST /api/v1/clinics/:clinic_id/departments
+      def create
+        authorize Department
+
+        department = @clinic.departments.new(department_params)
+
+        if department.save
+          render_success(
+            data: DepartmentSerializer.render_as_hash(department),
+            message: 'Department created successfully',
+            status: :created
+          )
+        else
+          render_error(errors: department.errors.full_messages)
+        end
+      end
+
+      # PATCH /api/v1/clinics/:clinic_id/departments/:id
+      def update
+        authorize @department
+
+        if @department.update(department_params)
+          render_success(
+            data: DepartmentSerializer.render_as_hash(@department),
+            message: 'Department updated successfully'
+          )
+        else
+          render_error(errors: @department.errors.full_messages)
+        end
+      end
+
+      # DELETE /api/v1/clinics/:clinic_id/departments/:id
+      def destroy
+        authorize @department
+        @department.soft_delete!
+        render_success(message: 'Department deleted successfully')
+      end
+
+      private
+
+      def set_clinic
+        @clinic = Clinic.not_deleted.find(params[:clinic_id])
+      end
+
+      def set_department
+        @department = @clinic.departments.not_deleted.find(params[:id])
+      end
+
+      def department_params
+        params.require(:department).permit(:name, :code, :description, :status)
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/profile_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    class ProfileController < BaseController
+      # GET /api/v1/profile/me
+      def me
+        render_success(
+          data: UserSerializer.render_as_hash(current_user, view: :with_roles),
+          message: 'Profile retrieved'
+        )
+      end
+
+      # PATCH /api/v1/profile/update
+      def update
+        if current_user.update(profile_params)
+          Rails.logger.info "[Profile] Updated: #{current_user.id}"
+          render_success(
+            data: UserSerializer.render_as_hash(current_user, view: :with_roles),
+            message: 'Profile updated successfully'
+          )
+        else
+          render_error(
+            errors: current_user.errors.full_messages,
+            message: 'Profile update failed'
+          )
+        end
+      end
+
+      # PATCH /api/v1/profile/change_password
+      def change_password
+        unless current_user.valid_password?(params[:current_password])
+          return render_error(
+            errors: ['Current password is incorrect'],
+            status: :unauthorized,
+            code: 'INVALID_PASSWORD'
+          )
+        end
+
+        if current_user.update(password: params[:password], password_confirmation: params[:password_confirmation])
+          render_success(message: 'Password changed successfully')
+        else
+          render_error(errors: current_user.errors.full_messages)
+        end
+      end
+
+      private
+
+      def profile_params
+        params.require(:user).permit(
+          :first_name,
+          :last_name,
+          :phone,
+          :date_of_birth,
+          :gender
+        )
+      end
+    end
+  end
+end
+========== app/controllers/api/v1/users_controller.rb ==========
+# frozen_string_literal: true
+
+module Api
+  module V1
+    class UsersController < BaseController
+      before_action :set_user, only: %i[show update destroy assign_role remove_role]
+
+      # GET /api/v1/users
+      def index
+        authorize User
+
+        users = policy_scope(User)
+                .not_deleted
+                .includes(:roles, :clinic, :doctor_profile, :patient_profile)
+
+        users = filter_users(users)
+
+        render_paginated(users, serializer: UserSerializer, view: :with_roles)
+      end
+
+      # GET /api/v1/users/:id
+      def show
+        authorize @user
+        render_success(
+          data: UserSerializer.render_as_hash(@user, view: :detailed)
+        )
+      end
+
+      # PATCH /api/v1/users/:id
+      def update
+        authorize @user
+
+        if @user.update(user_params)
+          Rails.logger.info "[User] Updated: #{@user.id} by Admin: #{current_user.id}"
+          render_success(
+            data: UserSerializer.render_as_hash(@user, view: :with_roles),
+            message: 'User updated successfully'
+          )
+        else
+          render_error(errors: @user.errors.full_messages)
+        end
+      end
+
+      # DELETE /api/v1/users/:id
+      def destroy
+        authorize @user
+        @user.soft_delete!
+        Rails.logger.info "[User] Soft deleted: #{@user.id} by Admin: #{current_user.id}"
+        render_success(message: 'User deleted successfully')
+      end
+
+      # POST /api/v1/users/:id/assign_role
+      def assign_role
+        authorize @user, :manage?
+
+        role_name = params[:role]
+        unless User::VALID_ROLES.include?(role_name)
+          return render_error(
+            errors: ["Invalid role: #{role_name}"],
+            code: 'INVALID_ROLE'
+          )
+        end
+
+        @user.add_role(role_name)
+        Rails.logger.info "[User] Role assigned: #{role_name} to User: #{@user.id}"
+        render_success(
+          data: UserSerializer.render_as_hash(@user, view: :with_roles),
+          message: "Role '#{role_name}' assigned successfully"
+        )
+      end
+
+      # DELETE /api/v1/users/:id/remove_role
+      def remove_role
+        authorize @user, :manage?
+
+        @user.remove_role(params[:role])
+        render_success(message: "Role removed successfully")
+      end
+
+      private
+
+      def set_user
+        @user = User.not_deleted.find(params[:id])
+      end
+
+      def user_params
+        params.require(:user).permit(
+          :first_name,
+          :last_name,
+          :phone,
+          :date_of_birth,
+          :gender,
+          :status,
+          :clinic_id
+        )
+      end
+
+      def filter_users(users)
+        users = users.where(clinic_id: params[:clinic_id]) if params[:clinic_id].present?
+        users = users.where(status: params[:status]) if params[:status].present?
+
+        if params[:role].present?
+          users = users.joins(:roles).where(roles: { name: params[:role] })
+        end
+
+        if params[:q].present?
+          users = users.where(
+            "users.first_name ILIKE :q OR users.last_name ILIKE :q OR users.email ILIKE :q",
+            q: "%#{params[:q]}%"
+          )
+        end
+
+        users.order(created_at: :desc)
+      end
+    end
+  end
+end
+========== app/controllers/application_controller.rb ==========
+# frozen_string_literal: true
+
+class ApplicationController < ActionController::API
+  include Pundit::Authorization
+
+  # ─── Before Actions ────────────────────────────
+  before_action :authenticate_user!
+  before_action :set_current_user
+  before_action :set_request_id
+
+  # ─── Error Handling ────────────────────────────
+  rescue_from ActiveRecord::RecordNotFound, with: :not_found
+  rescue_from ActiveRecord::RecordInvalid, with: :unprocessable_entity
+  rescue_from Pundit::NotAuthorizedError, with: :forbidden
+  rescue_from ActionController::ParameterMissing, with: :bad_request
+
+  private
+
+  # ─── Set Current User ──────────────────────────
+  def set_current_user
+    Current.user = current_user
+    Current.ip_address = request.remote_ip
+    Current.user_agent = request.user_agent
+  end
+
+  # ─── Set Request ID ────────────────────────────
+  def set_request_id
+    Current.request_id = request.uuid
+  end
+
+  # ─── Response Helpers ──────────────────────────
+  def render_success(data: nil, message: 'Success', status: :ok, meta: nil)
+    response_body = { success: true, message: message }
+    response_body[:data] = data if data.present?
+    response_body[:meta] = meta if meta.present?
+
+    render json: response_body, status: status
+  end
+
+  def render_error(errors:, message: 'Error', status: :unprocessable_entity, code: nil)
+    response_body = {
+      success: false,
+      message: message,
+      errors: Array(errors)
+    }
+    response_body[:code] = code if code.present?
+
+    render json: response_body, status: status
+  end
+
+  def render_paginated(collection, serializer:, **options)
+    pagy, records = pagy(collection)
+
+    render_success(
+      data: serializer.render_as_hash(records, **options),
+      meta: pagination_meta(pagy)
+    )
+  end
+
+  def pagination_meta(pagy)
+    {
+      current_page: pagy.page,
+      total_pages: pagy.pages,
+      total_count: pagy.count,
+      per_page: pagy.limit
+    }
+  end
+
+  # ─── Error Handlers ────────────────────────────
+  def not_found(exception)
+    Rails.logger.warn "[NotFound] #{exception.message} | User: #{current_user&.id} | Path: #{request.path}"
+    render_error(
+      errors: ['Resource not found'],
+      message: 'Not Found',
+      status: :not_found,
+      code: 'NOT_FOUND'
+    )
+  end
+
+  def unprocessable_entity(exception)
+    Rails.logger.warn "[Unprocessable] #{exception.message}"
+    render_error(
+      errors: exception.record.errors.full_messages,
+      message: 'Validation failed',
+      status: :unprocessable_entity,
+      code: 'VALIDATION_ERROR'
+    )
+  end
+
+  def forbidden(exception)
+    Rails.logger.warn "[Forbidden] #{exception.message} | User: #{current_user&.id}"
+    render_error(
+      errors: ['You are not authorized to perform this action'],
+      message: 'Forbidden',
+      status: :forbidden,
+      code: 'FORBIDDEN'
+    )
+  end
+
+  def bad_request(exception)
+    render_error(
+      errors: [exception.message],
+      message: 'Bad Request',
+      status: :bad_request,
+      code: 'BAD_REQUEST'
+    )
+  end
+end
+========== app/jobs/application_job.rb ==========
+# ❌ Mặc định Rails - chưa config Sidekiq
+class ApplicationJob < ActiveJob::Base
+end
+
+# ✅ FIX
+class ApplicationJob < ActiveJob::Base
+  queue_as :default
+
+  retry_on StandardError, wait: :polynomially_longer, attempts: 3
+  discard_on ActiveJob::DeserializationError
+
+  around_perform do |job, block|
+    Rails.logger.info "[Job] Starting #{job.class.name} | ID: #{job.job_id}"
+    block.call
+    Rails.logger.info "[Job] Completed #{job.class.name} | ID: #{job.job_id}"
+  rescue StandardError => e
+    Rails.logger.error "[Job] Failed #{job.class.name}: #{e.message}"
+    raise
+  end
+end
+========== app/lib/custom_failure_app.rb ==========
+# frozen_string_literal: true
+
+class CustomFailureApp < Devise::FailureApp
+  def respond
+    self.status        = 401
+    self.content_type  = 'application/json'
+    self.response_body = {
+      success: false,
+      message: 'Authentication required',
+      errors:  ['You need to sign in first'],
+      code:    'UNAUTHORIZED'
+    }.to_json
+  end
+end
+========== app/mailers/application_mailer.rb ==========
+# ✅ FIX
+class ApplicationMailer < ActionMailer::Base
+  default from: ENV.fetch('MAILER_FROM', 'minhnq03@ominext.com')
+  layout "mailer"
+end
+========== app/mailers/user_mailer.rb ==========
+# frozen_string_literal: true
+
+class UserMailer < ApplicationMailer
+  def send_otp_email(user, otp)
+    @user = user
+    @otp  = otp
+
+    mail(
+      to:      user.email,
+      subject: '[MediFlow] Your verification code'
+    )
+  end
+end
+========== app/models/application_record.rb ==========
+# frozen_string_literal: true
+
+class ApplicationRecord < ActiveRecord::Base
+  primary_abstract_class
+
+  # ─── Soft Delete Scope ─────────────────────────
+  scope :not_deleted, -> { where(deleted_at: nil) }
+  scope :deleted, -> { where.not(deleted_at: nil) }
+
+  def soft_delete!
+    update!(deleted_at: Time.current)
+  end
+
+  def restore!
+    update!(deleted_at: nil)
+  end
+
+  def deleted?
+    deleted_at.present?
+  end
+end
+========== app/models/audit_log.rb ==========
+# frozen_string_literal: true
+
+class AuditLog < ApplicationRecord
+  # ─── Associations ──────────────────────────────
+  belongs_to :user, optional: true
+  belongs_to :clinic, optional: true
+
+  # ─── Validations ───────────────────────────────
+  validates :action, presence: true
+
+  # ─── Scopes ────────────────────────────────────
+  scope :recent, -> { order(created_at: :desc) }
+  scope :for_resource, ->(type, id) { where(resource_type: type, resource_id: id) }
+  scope :by_user, ->(user_id) { where(user_id: user_id) }
+  scope :by_action, ->(action) { where(action: action) }
+end
+========== app/models/clinic.rb ==========
+# frozen_string_literal: true
+
+class Clinic < ApplicationRecord
+  # ─── Associations ──────────────────────────────
+  has_many :users, dependent: :nullify
+  has_many :departments, dependent: :destroy
+  has_many :doctor_profiles, dependent: :destroy
+  has_many :audit_logs, dependent: :destroy
+  has_many :rooms, dependent: :destroy
+  has_many :clinic_working_hours, dependent: :destroy
+  has_many :clinic_holidays, dependent: :destroy
+
+  # ─── Validations ───────────────────────────────
+  validates :name, presence: true, length: { minimum: 2, maximum: 100 }
+  validates :slug, presence: true, uniqueness: true,
+                   format: { with: /\A[a-z0-9-]+\z/, message: 'only lowercase letters, numbers and hyphens' }
+  validates :email, format: { with: URI::MailTo::EMAIL_REGEXP }, allow_blank: true
+  validates :status, presence: true
+
+  # ─── Enums ─────────────────────────────────────
+  enum :status, {
+    active: 0,
+    inactive: 1,
+    suspended: 2
+  }, prefix: true
+
+  # ─── Scopes ────────────────────────────────────
+  scope :not_deleted, -> { where(deleted_at: nil) }
+  scope :ordered, -> { order(created_at: :desc) }
+
+  # ─── Callbacks ─────────────────────────────────
+  before_validation :generate_slug, on: :create
+
+  # ─── Search ────────────────────────────────────
+  include PgSearch::Model
+  pg_search_scope :search_by_name,
+                  against: %i[name address city],
+                  using: {
+                    tsearch: { prefix: true }
+                  }
+
+  # ─── Instance Methods ──────────────────────────
+  def full_address
+    [address, city].compact.join(', ')
+  end
+
+  def doctors_count
+    doctor_profiles.where(status: :active).count
+  end
+
+  private
+
+  def generate_slug
+    return if slug.present?
+
+    self.slug = name.to_s.downcase
+                    .gsub(/[àáạảãâầấậẩẫăằắặẳẵ]/, 'a')
+                    .gsub(/[èéẹẻẽêềếệểễ]/, 'e')
+                    .gsub(/[ìíịỉĩ]/, 'i')
+                    .gsub(/[òóọỏõôồốộổỗơờớợởỡ]/, 'o')
+                    .gsub(/[ùúụủũưừứựửữ]/, 'u')
+                    .gsub(/[ỳýỵỷỹ]/, 'y')
+                    .gsub(/[đ]/, 'd')
+                    .gsub(/[^a-z0-9\s-]/, '')
+                    .gsub(/\s+/, '-')
+                    .gsub(/-+/, '-')
+                    .strip
+
+    # Ensure uniqueness
+    base_slug = slug
+    counter = 1
+    while Clinic.exists?(slug: self.slug)
+      self.slug = "#{base_slug}-#{counter}"
+      counter += 1
+    end
+  end
+end
+========== app/models/clinic_working_hour.rb ==========
+# frozen_string_literal: true
+
+class ClinicWorkingHour < ApplicationRecord
+  belongs_to :clinic
+
+  enum :day_of_week, {
+    sunday:    0,
+    monday:    1,
+    tuesday:   2,
+    wednesday: 3,
+    thursday:  4,
+    friday:    5,
+    saturday:  6
+  }
+
+  validates :day_of_week, presence: true,
+                          uniqueness: { scope: :clinic_id }
+  # ❌ XÓA DÒNG inclusion: { in: 0..6 }
+  # Enum tự handle validation rồi!
+
+  validates :open_time,  presence: true
+  validates :close_time, presence: true
+  validate  :close_time_after_open_time
+
+  scope :working_days, -> { where(is_closed: false) }
+  scope :ordered,      -> { order(:day_of_week) }
+
+  private
+
+  def close_time_after_open_time
+    return if is_closed
+    return unless open_time && close_time
+
+    if close_time <= open_time
+      errors.add(:close_time, 'must be after open time')
+    end
+  end
+end
+========== app/models/concerns/auditable.rb ==========
+# frozen_string_literal: true
+
+module Auditable
+  extend ActiveSupport::Concern
+
+  included do
+    after_create  :log_create
+    after_update  :log_update
+    after_destroy :log_destroy
+  end
+
+  private
+
+  def log_create
+    log_audit('create', {})
+  end
+
+  def log_update
+    return if saved_changes.blank?
+
+    log_audit('update', saved_changes.except('updated_at'))
+  end
+
+  def log_destroy
+    log_audit('destroy', {})
+  end
+
+  def log_audit(action, changes)
+    # Current user từ thread-local storage
+    current_user = Current.user
+    return unless current_user
+
+    AuditLog.create!(
+      user_id: current_user.id,
+      clinic_id: try(:clinic_id) || current_user.try(:clinic_id),
+      action: action,
+      resource_type: self.class.name,
+      resource_id: id,
+      changes_data: changes
+    )
+  rescue StandardError => e
+    Rails.logger.error "[AuditLog] Failed to log #{action} for #{self.class.name}##{id}: #{e.message}"
+  end
+end
+========== app/models/concerns/searchable.rb ==========
+# frozen_string_literal: true
+
+module Searchable
+  extend ActiveSupport::Concern
+
+  included do
+    include PgSearch::Model
+  end
+end
+========== app/models/concerns/statusable.rb ==========
+# frozen_string_literal: true
+
+module Statusable
+  extend ActiveSupport::Concern
+
+  included do
+    scope :active, -> { where(status: :active) }
+    scope :inactive, -> { where(status: :inactive) }
+  end
+end
+========== app/models/current.rb ==========
+# frozen_string_literal: true
+
+class Current < ActiveSupport::CurrentAttributes
+  attribute :user
+  attribute :clinic
+  attribute :request_id
+  attribute :user_agent
+  attribute :ip_address
+end
+========== app/models/department.rb ==========
+# frozen_string_literal: true
+
+class Department < ApplicationRecord
+  include Statusable
+
+  # ─── Associations ──────────────────────────────
+  belongs_to :clinic
+  has_many :doctor_profiles, dependent: :nullify
+
+  # ─── Validations ───────────────────────────────
+  validates :name, presence: true, length: { minimum: 2, maximum: 100 }
+  validates :code, uniqueness: { scope: :clinic_id }, allow_blank: true
+
+  # ─── Enums ─────────────────────────────────────
+  enum :status, { active: 0, inactive: 1 }, prefix: true
+
+  # ─── Scopes ────────────────────────────────────
+  scope :not_deleted, -> { where(deleted_at: nil) }
+  scope :ordered, -> { order(:name) }
+end
+========== app/models/doctor_profile.rb ==========
+# frozen_string_literal: true
+
+class DoctorProfile < ApplicationRecord
+  include PgSearch::Model
+
+  # ─── Associations ──────────────────────────────
+  belongs_to :user
+  belongs_to :clinic
+  belongs_to :department, optional: true
+
+  # ─── Validations ───────────────────────────────
+  validates :specialization, presence: true
+  validates :license_number, uniqueness: true, allow_blank: true
+  validates :consultation_fee, numericality: { greater_than_or_equal_to: 0 }
+  validates :years_of_experience, numericality: { greater_than_or_equal_to: 0 }
+
+  # ─── Enums ─────────────────────────────────────
+  enum :status, {
+    active: 0,
+    inactive: 1,
+    on_leave: 2
+  }, prefix: true
+
+  # ─── Search ────────────────────────────────────
+  pg_search_scope :search_doctors,
+                  associated_against: {
+                    user: %i[first_name last_name email]
+                  },
+                  against: %i[specialization bio],
+                  using: { tsearch: { prefix: true } }
+
+  # ─── Scopes ────────────────────────────────────
+  scope :active_doctors, -> { status_active }
+  scope :by_specialization, ->(spec) { where(specialization: spec) }
+  scope :ordered, -> { joins(:user).order('users.last_name ASC') }
+
+  # ─── Delegations ───────────────────────────────
+  delegate :full_name, :email, :phone, :avatar, to: :user, prefix: false
+end
+========== app/models/jwt_denylist.rb ==========
+# frozen_string_literal: true
+
+class JwtDenylist < ApplicationRecord
+  include Devise::JWT::RevocationStrategies::Denylist
+  self.table_name = 'jwt_denylists'
+end
+========== app/models/login_history.rb ==========
+# frozen_string_literal: true
+
+class LoginHistory < ApplicationRecord
+  belongs_to :user
+
+  scope :recent, -> { order(sign_in_at: :desc) }
+  scope :active, -> { where(sign_out_at: nil) }
+
+  def self.log_sign_in(user, request)
+    create!(
+      user:        user,
+      ip_address:  request.remote_ip,
+      user_agent:  request.user_agent,
+      device_type: detect_device(request.user_agent),
+      browser:     detect_browser(request.user_agent),
+      os:          detect_os(request.user_agent),
+      sign_in_at:  Time.current
+    )
+  rescue StandardError => e
+    Rails.logger.error "[LoginHistory] Failed: #{e.message}"
+  end
+
+  def self.log_sign_out(user)
+    where(user: user, sign_out_at: nil)
+      .order(sign_in_at: :desc)
+      .first
+      &.update!(sign_out_at: Time.current)
+  rescue StandardError => e
+    Rails.logger.error "[LoginHistory] Sign out log failed: #{e.message}"
+  end
+
+  private
+
+  def self.detect_device(user_agent)
+    return 'mobile'  if user_agent&.match?(/Mobile|Android|iPhone/i)
+    return 'tablet'  if user_agent&.match?(/iPad|Tablet/i)
+    'desktop'
+  end
+
+  def self.detect_browser(user_agent)
+    return 'Chrome'  if user_agent&.match?(/Chrome/i)
+    return 'Firefox' if user_agent&.match?(/Firefox/i)
+    return 'Safari'  if user_agent&.match?(/Safari/i)
+    return 'Edge'    if user_agent&.match?(/Edge/i)
+    'Unknown'
+  end
+
+  def self.detect_os(user_agent)
+    return 'Windows' if user_agent&.match?(/Windows/i)
+    return 'macOS'   if user_agent&.match?(/Mac OS/i)
+    return 'Linux'   if user_agent&.match?(/Linux/i)
+    return 'iOS'     if user_agent&.match?(/iPhone|iPad/i)
+    return 'Android' if user_agent&.match?(/Android/i)
+    'Unknown'
+  end
+end
+========== app/models/notification.rb ==========
+# frozen_string_literal: true
+class Notification < ApplicationRecord
+  include Noticed::Model
+  belongs_to :recipient, polymorphic: true
+
+  scope :unread, -> { where(read_at: nil) }
+  scope :read, -> { where.not(read_at: nil) }
+  scope :recent, -> { order(created_at: :desc) }
+
+  def mark_as_read!
+    update!(read_at: Time.current) unless read_at
+  end
+end
+========== app/models/patient_profile.rb ==========
+# frozen_string_literal: true
+
+class PatientProfile < ApplicationRecord
+  # ─── Associations ──────────────────────────────
+  belongs_to :user
+
+  # ─── Validations ───────────────────────────────
+  validates :blood_type, inclusion: {
+    in: %w[A+ A- B+ B- AB+ AB- O+ O-],
+    message: 'is not a valid blood type'
+  }, allow_blank: true
+
+  # ─── Delegations ───────────────────────────────
+  delegate :full_name, :email, :phone, :date_of_birth, to: :user, prefix: false
+end
+========== app/models/role.rb ==========
+# frozen_string_literal: true
+class Role < ApplicationRecord
+  has_and_belongs_to_many :users, :join_table => :users_roles
+  
+  belongs_to :resource,
+             :polymorphic => true,
+             :optional => true
+  
+
+  validates :resource_type,
+            :inclusion => { :in => Rolify.resource_types },
+            :allow_nil => true
+
+  scopify
+end
+
+========== app/models/room.rb ==========
+# frozen_string_literal: true
+class Room < ApplicationRecord
+  belongs_to :clinic
+  belongs_to :department, optional: true
+
+  validates :name, presence: true
+  validates :room_number, presence: true,
+                          uniqueness: { scope: :clinic_id }
+  validates :status, presence: true
+
+  enum :status, { available: 0, occupied: 1, maintenance: 2 }, prefix: true
+  enum :room_type, { consultation: 0, examination: 1, treatment: 2 }, prefix: true
+
+  scope :not_deleted, -> { where(deleted_at: nil) }
+  scope :available_rooms, -> { status_available.not_deleted }
+  scope :ordered, -> { order(:room_number) }
+end
+========== app/models/user.rb ==========
+# frozen_string_literal: true
+class User < ApplicationRecord
+  before_validation :set_default_status, on: :create
+  VALID_ROLES = %w[super_admin admin doctor nurse receptionist patient].freeze
+  rolify
+  # Include default devise modules. Others available are:
+  # :confirmable, :lockable, :timeoutable, :trackable and :omniauthable
+  devise :database_authenticatable,
+         :registerable,
+         :recoverable,
+         :validatable,
+         :lockable, 
+         :jwt_authenticatable,
+         jwt_revocation_strategy: JwtDenylist
+  # ─── Associations ──────────────────────────────
+  belongs_to :clinic, optional: true
+  has_one :doctor_profile, dependent: :destroy
+  has_one :patient_profile, dependent: :destroy
+  has_many :audit_logs, dependent: :nullify
+  has_many :notifications, as: :recipient, dependent: :destroy
+  has_many :login_histories, dependent: :destroy
+
+  # ─── ActiveStorage ─────────────────────────────
+  # has_one_attached :avatar_image  # Phase 3
+
+  # ─── Validations ───────────────────────────────
+  validates :first_name, presence: true, length: { minimum: 1, maximum: 50 }
+  validates :last_name, presence: true, length: { minimum: 1, maximum: 50 }
+  validates :phone, format: { with: /\A(\+84|0)[0-9]{9,10}\z/ }, allow_blank: true
+  validates :status, presence: true
+
+  # ─── Enums ─────────────────────────────────────
+  enum :gender, {
+    male: 0,
+    female: 1,
+    other: 2
+  }, prefix: true
+
+  enum :status, {
+    pending: 3,
+    active: 0,
+    inactive: 1,
+    suspended: 2
+  }, prefix: true
+
+  # ─── Scopes ────────────────────────────────────
+  scope :not_deleted, -> { where(deleted_at: nil) }
+  scope :active_users, -> { status_active.not_deleted }
+  scope :doctors, -> { joins(:roles).where(roles: { name: 'doctor' }) }
+  scope :patients, -> { joins(:roles).where(roles: { name: 'patient' }) }
+
+  # ─── Callbacks ─────────────────────────────────
+  after_create :assign_default_role
+
+  # ─── Instance Methods ──────────────────────────
+  def full_name
+    "#{first_name} #{last_name}".strip
+  end
+
+  def display_name
+    full_name.presence || email
+  end
+
+  def admin?
+    has_role?(:admin) || has_role?(:super_admin)
+  end
+
+  def doctor?
+    has_role?(:doctor)
+  end
+
+  def patient?
+    has_role?(:patient)
+  end
+
+  def nurse?
+    has_role?(:nurse)
+  end
+
+  def receptionist?
+    has_role?(:receptionist)
+  end
+
+  def super_admin?
+    has_role?(:super_admin)
+  end
+
+  def primary_role
+    %w[super_admin admin doctor nurse receptionist patient].find do |role|
+      has_role?(role)
+    end
+  end
+
+  # ─── JWT payload ───────────────────────────────
+  def jwt_payload
+    {
+      'sub' => id,
+      'email' => email,
+      'role' => primary_role
+    }
+  end
+
+  private
+
+  def set_default_status
+    self.status ||= :active
+  end
+
+  def assign_default_role
+    add_role(:patient) if roles.blank?
+  end
+end
+
+========== app/policies/application_policy.rb ==========
+# frozen_string_literal: true
+
+class ApplicationPolicy
+  attr_reader :user, :record
+
+  def initialize(user, record)
+    raise Pundit::NotAuthorizedError, 'must be logged in' unless user
+
+    @user = user
+    @record = record
+  end
+
+  def index? = false
+  def show? = false
+  def create? = false
+  def new? = create?
+  def update? = false
+  def edit? = update?
+  def destroy? = false
+  def manage? = false
+
+  def super_admin? = user.super_admin?
+  def admin_or_above? = user.super_admin? || user.admin?
+
+  class Scope
+    def initialize(user, scope)
+      @user = user
+      @scope = scope
+    end
+
+    def resolve
+      raise NotImplementedError, "You must define #resolve in #{self.class}"
+    end
+
+    private
+
+    attr_reader :user, :scope
+  end
+end
+========== app/policies/clinic_policy.rb ==========
+# frozen_string_literal: true
+
+class ClinicPolicy < ApplicationPolicy
+  def index?   = true
+  def show?    = true
+  def create?  = user.super_admin?
+  def update?  = user.super_admin? || (user.admin? && user.clinic_id == record.id)
+  def destroy? = user.super_admin?
+  def manage?  = user.super_admin?
+
+  class Scope < ApplicationPolicy::Scope
+    def resolve
+      if user.super_admin?
+        scope.all
+      elsif user.admin?
+        scope.where(id: user.clinic_id)
+      else
+        scope.status_active
+      end
+    end
+  end
+end
+========== app/policies/department_policy.rb ==========
+# frozen_string_literal: true
+
+class DepartmentPolicy < ApplicationPolicy
+  def index?  = true
+  def show?   = true
+  def create? = admin_or_above?
+  def update? = admin_or_above?
+  def destroy? = admin_or_above?
+
+  class Scope < ApplicationPolicy::Scope
+    def resolve
+      if user.super_admin?
+        scope.all
+      else
+        scope.joins(:clinic).where(clinics: { id: user.clinic_id })
+      end
+    end
+  end
+end
+========== app/policies/user_policy.rb ==========
+# frozen_string_literal: true
+
+class UserPolicy < ApplicationPolicy
+  def index?  = admin_or_above?
+  def show?   = admin_or_above? || record == user
+  def update? = admin_or_above? || record == user
+  def destroy? = admin_or_above?
+  def manage? = admin_or_above?
+
+  class Scope < ApplicationPolicy::Scope
+    def resolve
+      if user.super_admin?
+        scope.all
+      elsif user.admin?
+        scope.where(clinic_id: user.clinic_id)
+      else
+        scope.where(id: user.id)
+      end
+    end
+  end
+end
+========== app/serializers/base_serializer.rb ==========
+# frozen_string_literal: true
+
+class BaseSerializer < Blueprinter::Base
+  field :id
+  field :created_at do |obj|
+    obj.created_at&.iso8601
+  end
+  field :updated_at do |obj|
+    obj.updated_at&.iso8601
+  end
+end
+========== app/serializers/clinic_serializer.rb ==========
+# frozen_string_literal: true
+
+class ClinicSerializer < BaseSerializer
+  fields :name,
+         :slug,
+         :phone,
+         :email,
+         :address,
+         :city,
+         :status,
+         :description
+
+  field :logo_url do |clinic|
+    clinic.logo.presence
+  end
+
+  view :detailed do
+    fields :name,
+           :slug,
+           :phone,
+           :email,
+           :address,
+           :city,
+           :status,
+           :description,
+           :settings
+
+    field :logo_url do |clinic|
+      clinic.logo.presence
+    end
+
+    field :departments_count do |clinic|
+      clinic.departments.not_deleted.count
+    end
+
+    field :doctors_count do |clinic|
+      clinic.doctors_count
+    end
+
+    association :departments, blueprint: DepartmentSerializer
+  end
+end
+========== app/serializers/department_serializer.rb ==========
+# frozen_string_literal: true
+
+class DepartmentSerializer < BaseSerializer
+  fields :name,
+         :code,
+         :description,
+         :status,
+         :clinic_id
+
+  view :detailed do
+    fields :name,
+           :code,
+           :description,
+           :status
+
+    field :doctors_count do |dept|
+      dept.doctor_profiles.status_active.count
+    end
+  end
+end
+========== app/serializers/doctor_profile_serializer.rb ==========
+# frozen_string_literal: true
+class DoctorProfileSerializer < BaseSerializer
+  fields :specialization,
+         :license_number,
+         :years_of_experience,
+         :education,
+         :bio,
+         :consultation_fee,
+         :status,
+         :clinic_id,
+         :department_id
+
+  field :doctor_name do |profile|
+    profile.user.full_name
+  end
+
+  field :email do |profile|
+    profile.user.email
+  end
+end
+========== app/serializers/patient_profile_serializer.rb ==========
+# frozen_string_literal: true
+
+class PatientProfileSerializer < BaseSerializer
+  fields :blood_type,
+         :allergies,
+         :chronic_diseases,
+         :emergency_contact_name,
+         :emergency_contact_phone,
+         :insurance_number,
+         :insurance_provider,
+         :notes
+end
+========== app/serializers/user_serializer.rb ==========
+# frozen_string_literal: true
+
+class UserSerializer < BaseSerializer
+  fields :email,
+         :first_name,
+         :last_name,
+         :phone,
+         :gender,
+         :status,
+         :date_of_birth,
+         :clinic_id
+
+  field :full_name do |user|
+    user.full_name
+  end
+
+  field :avatar_url do |user|
+    user.avatar.presence
+  end
+
+  view :with_roles do
+    fields :email,
+           :first_name,
+           :last_name,
+           :phone,
+           :gender,
+           :status,
+           :clinic_id
+
+    field :full_name do |user|
+      user.full_name
+    end
+
+    field :roles do |user|
+      user.roles.pluck(:name)
+    end
+
+    field :primary_role do |user|
+      user.primary_role
+    end
+  end
+
+  view :detailed do
+    include_view :with_roles
+
+    association :clinic, blueprint: ClinicSerializer
+
+    field :doctor_profile do |user|
+      if user.doctor?
+        DoctorProfileSerializer.render_as_hash(user.doctor_profile)
+      end
+    end
+
+    field :patient_profile do |user|
+      if user.patient?
+        PatientProfileSerializer.render_as_hash(user.patient_profile)
+      end
+    end
+
+    field :last_sign_in_at do |user|
+      user.last_sign_in_at&.iso8601
+    end
+
+    field :sign_in_count
+  end
+end
+========== app/services/application_service.rb ==========
+# frozen_string_literal: true
+
+class ApplicationService
+  Result = Struct.new(:success?, :data, :errors, keyword_init: true) do
+    def failure?
+      !success?
+    end
+  end
+
+  def self.call(...)
+    new(...).call
+  end
+
+  private
+
+  def success(data: nil)
+    Result.new(success?: true, data: data, errors: [])
+  end
+
+  def failure(errors:)
+    errors_array = Array(errors)
+    Rails.logger.warn "[#{self.class.name}] Failed: #{errors_array.join(', ')}"
+    Result.new(success?: false, data: nil, errors: errors_array)
+  end
+end
+========== app/services/auth/oauth_service.rb ==========
+# frozen_string_literal: true
+
+module Auth
+  class OauthService < ApplicationService
+    def initialize(auth_data:)
+      @auth_data = auth_data
+    end
+
+    def call
+      user = find_or_create_user
+      return failure(errors: ['OAuth authentication failed']) unless user
+
+      success(data: user)
+    end
+
+    private
+
+    def find_or_create_user
+      # Tìm user theo OAuth provider + uid
+      user = User.find_by(
+        provider: @auth_data['provider'],
+        uid:      @auth_data['uid']
+      )
+
+      # Tìm theo email nếu không tìm thấy
+      user ||= User.find_by(email: @auth_data.dig('info', 'email'))
+
+      if user
+        # Update OAuth info
+        user.update!(
+          provider:         @auth_data['provider'],
+          uid:              @auth_data['uid'],
+          oauth_token:      @auth_data.dig('credentials', 'token'),
+          oauth_expires_at: Time.at(@auth_data.dig('credentials', 'expires_at').to_i)
+        )
+      else
+        # Tạo user mới
+        user = User.create!(
+          email:      @auth_data.dig('info', 'email'),
+          first_name: @auth_data.dig('info', 'first_name') || 'Google',
+          last_name:  @auth_data.dig('info', 'last_name')  || 'User',
+          provider:   @auth_data['provider'],
+          uid:        @auth_data['uid'],
+          oauth_token: @auth_data.dig('credentials', 'token'),
+          password:   Devise.friendly_token,
+          status:     :active
+        )
+      end
+
+      user
+    rescue StandardError => e
+      Rails.logger.error "[OAuth] Failed: #{e.message}"
+      nil
+    end
+  end
+end
+========== app/services/auth/refresh_token_service.rb ==========
+# frozen_string_literal: true
+
+module Auth
+  class RefreshTokenService < ApplicationService
+    def initialize(token:)
+      @token = token
+    end
+
+    def call
+      decoded = decode_token
+      return failure(errors: ['Invalid token']) unless decoded
+
+      user = User.find_by(id: decoded['sub'])
+      return failure(errors: ['User not found']) unless user
+      return failure(errors: ['Account is inactive']) unless user.status_active?
+
+      new_token = generate_token(user)
+      success(data: { token: new_token, user: user })
+    rescue JWT::ExpiredSignature
+      failure(errors: ['Token has expired'])
+    rescue JWT::DecodeError => e
+      failure(errors: ["Invalid token: #{e.message}"])
+    end
+
+    private
+
+    def decode_token
+      JWT.decode(
+        @token,
+        ENV.fetch('DEVISE_JWT_SECRET_KEY'),
+        true,
+        algorithm: 'HS256'
+      ).first
+    rescue JWT::DecodeError
+      nil
+    end
+
+    def generate_token(user)
+      payload = {
+        'sub'   => user.id,
+        'email' => user.email,
+        'role'  => user.primary_role,
+        'iat'   => Time.current.to_i,
+        'exp'   => 24.hours.from_now.to_i
+      }
+
+      JWT.encode(
+        payload,
+        ENV.fetch('DEVISE_JWT_SECRET_KEY'),
+        'HS256'
+      )
+    end
+  end
+end
+========== app/services/auth/two_factor_service.rb ==========
+# frozen_string_literal: true
+
+module Auth
+  class TwoFactorService < ApplicationService
+    OTP_EXPIRY = 10.minutes
+
+    def initialize(action:, user: nil, code: nil)
+      @action = action
+      @user   = user
+      @code   = code
+    end
+
+    def call
+      case @action
+      when :generate then generate_otp
+      when :verify   then verify_otp
+      when :disable  then disable_2fa
+      end
+    end
+
+    private
+
+    # ── Generate & Send OTP ──────────────────────
+    def generate_otp
+      otp = rand(100_000..999_999).to_s
+
+      @user.update!(
+        otp_code:                 otp,
+        otp_sent_at:              Time.current,
+        otp_pending_verification: true
+      )
+
+      # Send email
+      UserMailer.send_otp_email(@user, otp).deliver_later
+
+      Rails.logger.info "[2FA] OTP sent to: #{@user.email}"
+      success(data: { message: 'OTP sent to your email' })
+    rescue StandardError => e
+      failure(errors: ["Failed to send OTP: #{e.message}"])
+    end
+
+    # ── Verify OTP ───────────────────────────────
+    def verify_otp
+      unless @user.otp_pending_verification?
+        return failure(errors: ['No OTP pending verification'])
+      end
+
+      if @user.otp_sent_at < OTP_EXPIRY.ago
+        @user.update!(otp_pending_verification: false, otp_code: nil)
+        return failure(errors: ['OTP has expired. Please request a new one'])
+      end
+
+      unless @user.otp_code == @code
+        return failure(errors: ['Invalid OTP code'])
+      end
+
+      @user.update!(
+        otp_enabled:              true,
+        otp_pending_verification: false,
+        otp_code:                 nil,
+        otp_sent_at:              nil
+      )
+
+      Rails.logger.info "[2FA] Verified for: #{@user.email}"
+      success(data: { message: '2FA verified successfully' })
+    end
+
+    # ── Disable 2FA ──────────────────────────────
+    def disable_2fa
+      @user.update!(
+        otp_enabled:              false,
+        otp_pending_verification: false,
+        otp_code:                 nil
+      )
+
+      success(data: { message: '2FA disabled' })
+    end
+  end
+end
+========== app/services/clinics/create_clinic_service.rb ==========
+# frozen_string_literal: true
+
+module Clinics
+  class CreateClinicService < ApplicationService
+    def initialize(params:, current_user:)
+      @params       = params
+      @current_user = current_user
+    end
+
+    def call
+      clinic = Clinic.new(@params)
+
+      unless clinic.save
+        return failure(errors: clinic.errors.full_messages)
+      end
+
+      Rails.logger.info "[Clinic] Created id=#{clinic.id} by user=#{@current_user.id}"
+      success(data: clinic)
+    end
+  end
+end
+========== app/services/clinics/delete_clinic_service.rb ==========
+# frozen_string_literal: true
+
+module Clinics
+  class DeleteClinicService < ApplicationService
+    def initialize(clinic:, current_user:)
+      @clinic       = clinic
+      @current_user = current_user
+    end
+
+    def call
+      @clinic.soft_delete!
+      Rails.logger.info "[Clinic] Deleted id=#{@clinic.id} by user=#{@current_user.id}"
+      success(data: @clinic)
+    end
+  end
+end
+========== app/services/clinics/update_clinic_service.rb ==========
+# frozen_string_literal: true
+
+module Clinics
+  class UpdateClinicService < ApplicationService
+    def initialize(clinic:, params:, current_user:)
+      @clinic       = clinic
+      @params       = params
+      @current_user = current_user
+    end
+
+    def call
+      unless @clinic.update(@params)
+        return failure(errors: @clinic.errors.full_messages)
+      end
+
+      Rails.logger.info "[Clinic] Updated id=#{@clinic.id} by user=#{@current_user.id}"
+      success(data: @clinic)
+    end
+  end
+end
+========== app/services/departments/create_department_service.rb ==========
+# frozen_string_literal: true
+
+module Departments
+  class CreateDepartmentService < ApplicationService
+    def initialize(clinic:, params:, current_user:)
+      @clinic       = clinic
+      @params       = params
+      @current_user = current_user
+    end
+
+    def call
+      department = @clinic.departments.new(@params)
+
+      unless department.save
+        return failure(errors: department.errors.full_messages)
+      end
+
+      Rails.logger.info "[Department] Created id=#{department.id}"
+      success(data: department)
+    end
+  end
+end
+========== app/services/users/assign_role_service.rb ==========
+# frozen_string_literal: true
+
+module Users
+  class AssignRoleService < ApplicationService
+    def initialize(user:, role:, current_user:)
+      @user         = user
+      @role         = role
+      @current_user = current_user
+    end
+
+    def call
+      unless User::VALID_ROLES.include?(@role)
+        return failure(errors: ["Invalid role: #{@role}"])
+      end
+
+      if @user.has_role?(@role)
+        return failure(errors: ["User already has role: #{@role}"])
+      end
+
+      @user.add_role(@role)
+      Rails.logger.info "[User] Role=#{@role} assigned to user=#{@user.id}"
+      success(data: @user)
+    end
+  end
+end
+========== app/services/users/delete_user_service.rb ==========
+# frozen_string_literal: true
+
+module Users
+  class DeleteUserService < ApplicationService
+    def initialize(user:, current_user:)
+      @user         = user
+      @current_user = current_user
+    end
+
+    def call
+      if @user == @current_user
+        return failure(errors: ['Cannot delete your own account'])
+      end
+
+      @user.soft_delete!
+      Rails.logger.info "[User] Deleted id=#{@user.id}"
+      success(data: @user)
+    end
+  end
+end
+========== app/services/users/update_user_service.rb ==========
+# frozen_string_literal: true
+
+module Users
+  class UpdateUserService < ApplicationService
+    def initialize(user:, params:, current_user:)
+      @user         = user
+      @params       = params
+      @current_user = current_user
+    end
+
+    def call
+      unless @user.update(@params)
+        return failure(errors: @user.errors.full_messages)
+      end
+
+      Rails.logger.info "[User] Updated id=#{@user.id} by user=#{@current_user.id}"
+      success(data: @user)
+    end
+  end
+end
