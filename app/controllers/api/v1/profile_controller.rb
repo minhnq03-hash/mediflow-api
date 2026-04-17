@@ -11,6 +11,32 @@ module Api
         )
       end
 
+      # GET /api/v1/profile/login_history
+      def login_history
+        histories = current_user.login_histories
+                                .order(sign_in_at: :desc, created_at: :desc)
+
+        data = histories.map do |history|
+          {
+            id: history.id,
+            ip_address: history.ip_address,
+            user_agent: history.user_agent,
+            browser: history.browser,
+            os: history.os,
+            device_type: history.device_type,
+            sign_in_at: history.sign_in_at,
+            sign_out_at: history.sign_out_at,
+            created_at: history.created_at,
+            updated_at: history.updated_at
+          }
+        end
+
+        render_success(
+          data: data,
+          message: 'Login history retrieved'
+        )
+      end
+
       # PATCH /api/v1/profile/update
       def update
         if current_user.update(profile_params)

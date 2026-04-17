@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <h2>MediFlow - Appointment Reminder</h2>
+    <p>Reminder: You have an appointment on <%= @appointment.scheduled_date.strftime('%d/%m/%Y') %> at <%= @appointment.scheduled_time.strftime('%H:%M') %>.</p>
+  </body>
+</html>

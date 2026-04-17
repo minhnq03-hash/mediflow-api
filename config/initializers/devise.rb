@@ -24,8 +24,8 @@ Devise.setup do |config|
   # Configure the e-mail address which will be shown in Devise::Mailer,
   # note that it will be overwritten if you use your own mailer class
   # with default "from" parameter.
-  config.mailer_sender = 'noreply@mediflow.com'
-
+  config.mailer_sender = 'minhnq03@ominext.com'
+  # config.mailer_sender = 'noreply@mediflow.com'
   # Configure the class responsible to send e-mails.
   # config.mailer = 'Devise::Mailer'
 
@@ -316,6 +316,8 @@ Devise.setup do |config|
   config.maximum_attempts   = 5
   config.unlock_in          = 1.hour
   config.last_attempt_warning = true
+  OmniAuth.config.allowed_request_methods = %i[get post]
+  OmniAuth.config.silence_get_warning = true
   # ==> Configuration for :registerable
 
   # When set to false, does not sign a user in automatically after their password is

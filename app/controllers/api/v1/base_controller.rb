@@ -4,7 +4,6 @@ module Api
   module V1
     class BaseController < ApplicationController
       include Pagy::Backend
-
       before_action :log_request
 
       private

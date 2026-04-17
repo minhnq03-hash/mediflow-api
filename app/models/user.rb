@@ -102,6 +102,23 @@ class User < ApplicationRecord
     }
   end
 
+  def invitation_pending?
+    invitation_token.present? && invitation_accepted_at.nil?
+  end
+  
+  def invitation_expired?
+    invitation_sent_at && invitation_sent_at < 48.hours.ago
+  end
+  
+  def accept_invitation!(password:)
+    update!(
+      password:,
+      invitation_token:       nil,
+      invitation_accepted_at: Time.current,
+      status:                 :active
+    )
+  end
+
   private
 
   def set_default_status

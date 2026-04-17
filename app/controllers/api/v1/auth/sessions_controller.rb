@@ -14,6 +14,7 @@ module Api
         # ✅ Bỏ override create - dùng super hoàn toàn
         # Devise tự handle authentication qua warden
         def create
+          request.env['rack.session']&.clear 
           super do |resource|
             Rails.logger.info "[Auth] Sign in success: #{resource.email}"
             LoginHistory.log_sign_in(resource, request)

@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <h2>MediFlow - You've Been Invited</h2>
+    <p>Hello <%= @user.full_name %>,</p>
+    <p>Click the link below to accept your invitation:</p>
+    <p><a href="<%= @invitation_link %>"><%= @invitation_link %></a></p>
+    <p>This invitation expires in <%= @expires_in %>.</p>
+  </body>
+</html>

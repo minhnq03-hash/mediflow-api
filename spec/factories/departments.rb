@@ -3,8 +3,8 @@
 FactoryBot.define do
   factory :department do
     association :clinic
-    name        { Faker::Lorem.unique.word.capitalize + ' Department' }
-    code        { Faker::Alphanumeric.unique.alphanumeric(number: 4).upcase }
+    sequence(:name) { |n| "Department #{n}" }
+    sequence(:code) { |n| "DEPT#{n.to_s.rjust(3, '0')}" }
     description { Faker::Lorem.sentence }
     status      { :active }
     deleted_at  { nil }

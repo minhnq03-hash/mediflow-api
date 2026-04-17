@@ -24,7 +24,8 @@ module MediflowApi
 
     # API only mode
     config.api_only = true
-
+    config.middleware.use ActionDispatch::Cookies
+    config.middleware.use ActionDispatch::Session::CookieStore
     # Timezone
     config.time_zone = 'Asia/Ho_Chi_Minh'
     config.active_record.default_timezone = :utc

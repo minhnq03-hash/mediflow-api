@@ -199,4 +199,295 @@ RSpec.describe DoctorProfile, type: :model do
       expect(result).to include(profile)
     end
   end
+
+  describe '#average_rating' do
+    let(:clinic)         { create(:clinic) }
+    let(:doctor_profile) { create(:doctor_profile, clinic:) }
+  
+    context 'khi không có rating' do
+      it 'trả về 0.0' do
+        expect(doctor_profile.average_rating).to eq(0.0)
+      end
+    end
+  
+    context 'khi có ratings' do
+      let(:patient1) { create(:user) }
+      let(:patient2) { create(:user) }
+  
+      before do
+        appt1 = create(:appointment, :completed, doctor_profile:, patient: patient1, clinic:)
+        appt2 = create(:appointment, :completed, doctor_profile:, patient: patient2, clinic:)
+        create(:doctor_rating, appointment: appt1, rating: 4)
+        create(:doctor_rating, appointment: appt2, rating: 5)
+      end
+  
+      it 'tính đúng average' do
+        expect(doctor_profile.average_rating).to eq(4.5)
+      end
+    end
+  
+    context 'khi rating bị hidden' do
+      let(:patient) { create(:user) }
+  
+      before do
+        appt = create(:appointment, :completed, doctor_profile:, patient:, clinic:)
+        create(:doctor_rating, appointment: appt, rating: 1, status: :hidden)
+      end
+  
+      it 'không tính hidden ratings' do
+        expect(doctor_profile.average_rating).to eq(0.0)
+      end
+    end
+  end
+  
+  describe '#total_ratings' do
+    let(:clinic)         { create(:clinic) }
+    let(:doctor_profile) { create(:doctor_profile, clinic:) }
+  
+    context 'khi không có rating' do
+      it 'trả về 0' do
+        expect(doctor_profile.total_ratings).to eq(0)
+      end
+    end
+  
+    context 'khi có published ratings' do
+      before do
+        2.times do
+          patient = create(:user)
+          appt = create(:appointment, :completed, doctor_profile:, patient:, clinic:)
+          create(:doctor_rating, appointment: appt, rating: 5)
+        end
+      end
+  
+      it 'đếm đúng số ratings' do
+        expect(doctor_profile.total_ratings).to eq(2)
+      end
+    end
+  
+    context 'khi có hidden ratings' do
+      before do
+        patient = create(:user)
+        appt = create(:appointment, :completed, doctor_profile:, patient:, clinic:)
+        create(:doctor_rating, appointment: appt, rating: 3, status: :hidden)
+      end
+  
+      it 'không đếm hidden ratings' do
+        expect(doctor_profile.total_ratings).to eq(0)
+      end
+    end
+  end
+
+  describe '#statistics' do
+    let(:doctor_profile) do
+      create(:doctor_profile,
+        user: create(:user, :doctor, clinic: clinic),
+        clinic: clinic,
+        consultation_fee: 300_000
+      )
+    end
+
+    context 'khi chưa có appointments' do
+      it 'trả về toàn bộ giá trị mặc định' do
+        stats = doctor_profile.statistics
+
+        expect(stats[:total_patients]).to eq(0)
+        expect(stats[:total_appointments]).to eq(0)
+        expect(stats[:completed_count]).to eq(0)
+        expect(stats[:cancelled_count]).to eq(0)
+        expect(stats[:no_show_count]).to eq(0)
+        expect(stats[:completion_rate]).to eq(0.0)
+        expect(stats[:average_rating]).to eq(0.0)
+        expect(stats[:total_ratings]).to eq(0)
+        expect(stats[:total_revenue]).to eq(0)
+      end
+    end
+
+    context 'khi có đủ các loại appointment status' do
+      let(:patient1) { create(:user) }
+      let(:patient2) { create(:user) }
+
+      before do
+        appt1 = create(:appointment, :completed,
+          doctor_profile: doctor_profile,
+          patient: patient1,
+          clinic: clinic,
+          scheduled_date: Date.current + 1.day,
+          scheduled_time: '08:00'
+        )
+
+        appt2 = create(:appointment, :completed,
+          doctor_profile: doctor_profile,
+          patient: patient2,
+          clinic: clinic,
+          scheduled_date: Date.current + 1.day,
+          scheduled_time: '08:30'
+        )
+
+        create(:appointment, :cancelled,
+          doctor_profile: doctor_profile,
+          patient: patient1,
+          clinic: clinic,
+          scheduled_date: Date.current + 1.day,
+          scheduled_time: '09:00'
+        )
+
+        create(:appointment, :no_show,
+          doctor_profile: doctor_profile,
+          patient: patient2,
+          clinic: clinic,
+          scheduled_date: Date.current + 1.day,
+          scheduled_time: '09:30'
+        )
+
+        create(:doctor_rating, appointment: appt1, rating: 4)
+        create(:doctor_rating, appointment: appt2, rating: 5)
+      end
+
+      it 'tính đúng total_patients distinct' do
+        expect(doctor_profile.statistics[:total_patients]).to eq(2)
+      end
+
+      it 'tính đúng total_appointments' do
+        expect(doctor_profile.statistics[:total_appointments]).to eq(4)
+      end
+
+      it 'tính đúng completed_count' do
+        expect(doctor_profile.statistics[:completed_count]).to eq(2)
+      end
+
+      it 'tính đúng cancelled_count' do
+        expect(doctor_profile.statistics[:cancelled_count]).to eq(1)
+      end
+
+      it 'tính đúng no_show_count' do
+        expect(doctor_profile.statistics[:no_show_count]).to eq(1)
+      end
+
+      it 'tính đúng completion_rate' do
+        expect(doctor_profile.statistics[:completion_rate]).to eq(50.0)
+      end
+
+      it 'tính đúng average_rating' do
+        expect(doctor_profile.statistics[:average_rating]).to eq(4.5)
+      end
+
+      it 'tính đúng total_ratings' do
+        expect(doctor_profile.statistics[:total_ratings]).to eq(2)
+      end
+
+      it 'tính đúng total_revenue' do
+        expect(doctor_profile.statistics[:total_revenue]).to eq(600_000)
+      end
+    end
+
+    context 'khi nhiều completed appointments cùng 1 patient' do
+      let(:patient) { create(:user) }
+
+      before do
+        %w[08:00 08:30 09:00].each do |time|
+          appt = create(:appointment, :completed,
+            doctor_profile: doctor_profile,
+            patient: patient,
+            clinic: clinic,
+            scheduled_date: Date.current + 2.days,
+            scheduled_time: time
+          )
+          create(:doctor_rating, appointment: appt, rating: 5)
+        end
+      end
+
+      it 'đếm total_patients theo distinct patient_id' do
+        expect(doctor_profile.statistics[:total_patients]).to eq(1)
+      end
+
+      it 'đếm total_appointments đúng' do
+        expect(doctor_profile.statistics[:total_appointments]).to eq(3)
+      end
+
+      it 'tính total_revenue đúng' do
+        expect(doctor_profile.statistics[:total_revenue]).to eq(900_000)
+      end
+    end
+
+    context 'khi có hidden ratings' do
+      let(:patient1) { create(:user) }
+      let(:patient2) { create(:user) }
+
+      before do
+        appt1 = create(:appointment, :completed,
+          doctor_profile: doctor_profile,
+          patient: patient1,
+          clinic: clinic,
+          scheduled_date: Date.current + 3.days,
+          scheduled_time: '10:00'
+        )
+
+        appt2 = create(:appointment, :completed,
+          doctor_profile: doctor_profile,
+          patient: patient2,
+          clinic: clinic,
+          scheduled_date: Date.current + 3.days,
+          scheduled_time: '10:30'
+        )
+
+        create(:doctor_rating, appointment: appt1, rating: 5, status: :published)
+        create(:doctor_rating, appointment: appt2, rating: 1, status: :hidden)
+      end
+
+      it 'không tính hidden ratings vào average_rating' do
+        expect(doctor_profile.statistics[:average_rating]).to eq(5.0)
+      end
+
+      it 'không tính hidden ratings vào total_ratings' do
+        expect(doctor_profile.statistics[:total_ratings]).to eq(1)
+      end
+    end
+
+    context 'khi có nhiều data' do
+      before do
+        20.times do |i|
+          patient = create(:user)
+          create(:appointment, :completed,
+            doctor_profile: doctor_profile,
+            patient: patient,
+            clinic: clinic,
+            scheduled_date: Date.current + 4.days + (i / 8).days,
+            scheduled_time: format('%02d:%02d', 8 + (i % 8), 0)
+          )
+        end
+
+        5.times do |i|
+          create(:appointment, :cancelled,
+            doctor_profile: doctor_profile,
+            patient: create(:user),
+            clinic: clinic,
+            scheduled_date: Date.current + 7.days + i.days,
+            scheduled_time: '13:00'
+          )
+        end
+
+        3.times do |i|
+          create(:appointment, :no_show,
+            doctor_profile: doctor_profile,
+            patient: create(:user),
+            clinic: clinic,
+            scheduled_date: Date.current + 14.days + i.days,
+            scheduled_time: '14:00'
+          )
+        end
+      end
+
+      it 'vẫn tính đúng với nhiều records' do
+        stats = doctor_profile.statistics
+
+        expect(stats[:completed_count]).to eq(20)
+        expect(stats[:cancelled_count]).to eq(5)
+        expect(stats[:no_show_count]).to eq(3)
+        expect(stats[:total_appointments]).to eq(28)
+        expect(stats[:total_patients]).to eq(20)
+        expect(stats[:completion_rate]).to eq((20.0 / 28 * 100).round(1))
+        expect(stats[:total_revenue]).to eq(20 * 300_000)
+      end
+    end
+  end
 end

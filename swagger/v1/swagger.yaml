@@ -1,0 +1,655 @@
+openapi: 3.0.1
+info:
+  title: MediFlow API
+  version: v1
+  description: Healthcare Management Platform API
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Development server
+
+x-tagGroups:
+  - name: MediFlow API
+
+x-swagger-ui-configuration:
+  withCredentials: false
+  persistAuthorization: true
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    ApiResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data:    { type: object }
+        errors:  { type: array, items: { type: string } }
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/sign_in:
+    post:
+      tags: [Auth]
+      summary: Login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user:
+                  type: object
+                  properties:
+                    email:    { type: string, example: admin@mediflow.com }
+                    password: { type: string, example: Admin@123456 }
+      responses:
+        '200':
+          description: Login success
+
+  /auth/sign_out:
+    delete:
+      tags: [Auth]
+      summary: Logout
+      responses:
+        '200':
+          description: Logged out
+
+  /clinics/{clinic_id}/working_hours:
+    get:
+      tags: [Clinic Settings]
+      summary: Get working hours
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer, example: 1 }
+      responses:
+        '200':
+          description: Working hours list
+
+  /clinics/{clinic_id}/working_hours/upsert:
+    put:
+      tags: [Clinic Settings]
+      summary: Update working hours
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                working_hours:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      day_of_week:   { type: integer, example: 1 }
+                      open_time:     { type: string,  example: "08:00" }
+                      close_time:    { type: string,  example: "17:00" }
+                      slot_duration: { type: integer, example: 30 }
+                      max_per_slot:  { type: integer, example: 1 }
+                      is_open:       { type: boolean, example: true }
+      responses:
+        '200': { description: Updated }
+        '422': { description: Validation error }
+
+  /clinics/{clinic_id}/rooms:
+    get:
+      tags: [Rooms]
+      summary: List rooms
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Rooms list }
+    post:
+      tags: [Rooms]
+      summary: Create room
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                room:
+                  type: object
+                  properties:
+                    name:      { type: string,  example: "Room 101" }
+                    room_type: { type: string,  enum: [examination, surgery, lab] }
+                    status:    { type: string,  enum: [available, occupied, maintenance] }
+                    notes:     { type: string }
+      responses:
+        '201': { description: Created }
+        '422': { description: Validation error }
+
+  /clinics/{clinic_id}/holidays:
+    get:
+      tags: [Holidays]
+      summary: List holidays
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Holidays list }
+    post:
+      tags: [Holidays]
+      summary: Create holiday
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clinic_holiday:
+                  type: object
+                  properties:
+                    name:         { type: string, example: "Liberation Day" }
+                    date:         { type: string, example: "2026-04-30" }
+                    holiday_type: { type: string, enum: [one_time, recurring] }
+                    recurring:    { type: boolean }
+                    notes:        { type: string }
+      responses:
+        '201': { description: Created }
+
+  /clinics/{clinic_id}/service_catalogs:
+    get:
+      tags: [Services]
+      summary: List services
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+      responses:
+        '200': { description: Services list }
+    post:
+      tags: [Services]
+      summary: Create service
+      parameters:
+        - name: clinic_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                service_catalog:
+                  type: object
+                  properties:
+                    name:       { type: string,  example: "General Checkup" }
+                    base_price: { type: number,  example: 200000 }
+                    duration:   { type: integer, example: 30 }
+                    status:     { type: string,  enum: [active, inactive] }
+      responses:
+        '201': { description: Created }
+
+  /appointment_slots:
+    get:
+      tags: [Appointments]
+      summary: Get available slots
+      parameters:
+        - name: doctor_profile_id
+          in: query
+          required: true
+          schema:
+            type: integer
+            example: 1
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            example: "2026-04-25"
+      responses:
+        '200':
+          description: Available slots
+
+  /appointments:
+    get:
+      tags: [Appointments]
+      summary: List appointments
+      parameters:
+        - name: tab
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [upcoming, past]
+            example: past
+          description: Filter appointments by tab type
+
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, confirmed, in_progress, completed, cancelled, no_show, all]
+            example: completed
+          description: Filter by appointment status
+
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            example: doctor
+          description: Search by doctor name, specialization, service name or notes
+
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "2026-04-25"
+          description: Filter exact scheduled date
+
+        - name: from_date
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "2026-04-01"
+          description: Filter appointments from this date
+
+        - name: to_date
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "2026-04-30"
+          description: Filter appointments until this date
+
+        - name: doctor_profile_id
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 1
+          description: Filter by doctor profile id
+
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 1
+          description: Pagination page number
+
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 10
+          description: Number of records per page
+
+      responses:
+        '200':
+          description: Paginated appointments list
+    post:
+      tags: [Appointments]
+      summary: Create appointment (patient)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appointment:
+                  type: object
+                  properties:
+                    appointment_slot_id:
+                      type: integer
+                      example: 159
+                    service_catalog_id:
+                      type: integer
+                      example: 2
+                    notes:
+                      type: string
+                      example: "Đau đầu kéo dài 3 ngày"
+      responses:
+        '201':
+          description: Appointment created
+        '422':
+          description: Validation error or slot not available
+
+  /appointments/walkin:
+    post:
+      tags: [Appointments]
+      summary: Create walk-in (receptionist)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appointment:
+                  type: object
+                  properties:
+                    clinic_id:
+                      type: integer
+                      example: 1
+                    doctor_profile_id:
+                      type: integer
+                      example: 1
+                    patient_id:
+                      type: integer
+                      example: 6
+                    room_id:
+                      type: integer
+                      example: 1
+                    notes:
+                      type: string
+                      example: "Khám cấp tốc"
+      responses:
+        '201':
+          description: Walk-in appointment created
+
+  /appointments/{id}:
+    get:
+      tags: [Appointments]
+      summary: Get appointment detail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 14
+      responses:
+        '200':
+          description: Appointment detail
+        '404':
+          description: Appointment not found
+
+  /appointments/{id}/confirm:
+    patch:
+      tags: [Appointments]
+      summary: Confirm appointment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 14
+      responses:
+        '200':
+          description: Appointment confirmed
+        '403':
+          description: Forbidden
+
+  /appointments/{id}/cancel:
+    patch:
+      tags: [Appointments]
+      summary: Cancel appointment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 14
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: "Bận việc đột xuất"
+      responses:
+        '200':
+          description: Appointment cancelled
+
+  /appointments/{id}/reschedule:
+    patch:
+      tags: [Appointments]
+      summary: Reschedule appointment and update editable fields
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 14
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appointment:
+                  type: object
+                  properties:
+                    new_slot_id:
+                      type: integer
+                      example: 159
+                    service_catalog_id:
+                      type: integer
+                      example: 3
+                    notes:
+                      type: string
+                      example: "Đổi lịch vì bận công việc, xin chuyển sang buổi sáng"
+      responses:
+        '200':
+          description: Appointment rescheduled successfully
+        '422':
+          description: New slot not available or validation error
+
+  /appointments/{id}/checkin:
+    patch:
+      tags: [Appointments]
+      summary: Check-in patient
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 14
+      responses:
+        '200':
+          description: Checked in with queue number
+
+  /doctor_profiles:
+    get:
+      tags: [Doctors]
+      summary: List doctors
+      responses:
+        '200': { description: Doctors list }
+
+  /doctor_profiles/search:
+    get:
+      tags: [Doctors]
+      summary: Search doctors by symptom, specialty, name or fee
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "sốt cao"
+          description: Từ khóa tìm kiếm triệu chứng, tên bác sĩ hoặc chuyên khoa
+        - name: specialty
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "Internal Medicine"
+          description: Lọc theo chuyên khoa
+        - name: min_fee
+          in: query
+          required: false
+          schema:
+            type: number
+            example: 200000
+        - name: max_fee
+          in: query
+          required: false
+          schema:
+            type: number
+            example: 500000
+        - name: sort_by
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [rating, experience, price_asc, price_desc]
+            example: experience
+      responses:
+        '200':
+          description: Search doctors success
+    
+  /search/analytics:
+    get:
+      tags: [Search Analytics]
+      summary: Get aggregated search analytics
+      parameters:
+        - name: start_date
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "2026-04-01"
+          description: Start date for analytics range
+        - name: end_date
+          in: query
+          required: false
+          schema:
+            type: string
+            example: "2026-04-30"
+          description: End date for analytics range
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            example: 10
+          description: Limit top records returned
+      responses:
+        '200':
+          description: Search analytics retrieved
+        '403':
+          description: Forbidden
+
+  /doctor_profiles/{doctor_profile_id}/leave_requests:
+    get:
+      tags: [Leave Requests]
+      summary: List leave requests
+      parameters:
+        - name: doctor_profile_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Leave requests }
+    post:
+      tags: [Leave Requests]
+      summary: Create leave request (doctor)
+      parameters:
+        - name: doctor_profile_id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                leave_request:
+                  type: object
+                  properties:
+                    start_date: { type: string, example: "2026-05-05" }
+                    end_date:   { type: string, example: "2026-05-06" }
+                    reason:     { type: string, example: "Personal leave" }
+      responses:
+        '201': { description: Created }
+
+  /doctor_profiles/{doctor_profile_id}/leave_requests/{id}/approve:
+    patch:
+      tags: [Leave Requests]
+      summary: Approve leave request (admin)
+      parameters:
+        - name: doctor_profile_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin_note: { type: string }
+      responses:
+        '200': { description: Approved }
+
+  /doctor_profiles/{doctor_profile_id}/leave_requests/{id}/reject:
+    patch:
+      tags: [Leave Requests]
+      summary: Reject leave request (admin)
+      parameters:
+        - name: doctor_profile_id
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Rejected }
+
+  /profile/login_history:
+    get:
+      tags: [Profile]
+      summary: Get current user login history
+      responses:
+        '200':
+          description: Login history retrieved

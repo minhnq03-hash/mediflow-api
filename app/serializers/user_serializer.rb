@@ -52,7 +52,7 @@ class UserSerializer < BaseSerializer
     end
 
     field :patient_profile do |user|
-      if user.patient?
+      if user.patient? && user.patient_profile.present?  # ✅ thêm nil check
         PatientProfileSerializer.render_as_hash(user.patient_profile)
       end
     end

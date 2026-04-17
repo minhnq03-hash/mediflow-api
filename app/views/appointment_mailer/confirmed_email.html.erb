@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<html>
+  <body>
+    <h2>MediFlow - Appointment Confirmed</h2>
+    <p>Your appointment on <%= @appointment.scheduled_date.strftime('%d/%m/%Y') %> at <%= @appointment.scheduled_time.strftime('%H:%M') %> has been confirmed.</p>
+    <p>Thank you for choosing MediFlow.</p>
+  </body>
+</html>

@@ -65,6 +65,10 @@ gem 'rotp',     '~> 6.3'  # OTP generation
 gem 'rqrcode',  '~> 2.2'  # QR code (optional)
 gem 'omniauth-google-oauth2', '~> 1.1'
 gem 'omniauth-rails_csrf_protection', '~> 1.0'
+gem 'rswag-api'
+gem 'rswag-ui'
+gem 'connection_pool', '~> 2.4'
+gem 'pry'
 
 group :development, :test do
   gem 'debug', platforms: %i[mri windows]
@@ -78,6 +82,7 @@ group :development, :test do
   gem 'database_cleaner-active_record', '~> 2.0'
   gem 'simplecov', require: false
   gem 'letter_opener', '~> 1.10'
+  gem 'rswag-specs', group: :test
 end
 
 group :development do

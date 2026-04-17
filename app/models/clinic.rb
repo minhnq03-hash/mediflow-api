@@ -9,6 +9,7 @@ class Clinic < ApplicationRecord
   has_many :rooms, dependent: :destroy
   has_many :clinic_working_hours, dependent: :destroy
   has_many :clinic_holidays, dependent: :destroy
+  has_many :service_catalogs, dependent: :destroy 
 
   # ─── Validations ───────────────────────────────
   validates :name, presence: true, length: { minimum: 2, maximum: 100 }
