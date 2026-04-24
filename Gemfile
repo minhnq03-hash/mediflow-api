@@ -23,7 +23,7 @@ gem 'pundit', '~> 2.3'
 gem 'rolify', '~> 6.0'
 
 # ─── API ──────────────────────────────────────────
-gem 'rack-cors', '~> 2.0'
+gem 'rack-cors', '~> 3.0'
 gem 'blueprinter', '~> 1.0'
 gem 'kaminari', '~> 1.2'
 gem 'versionist', '~> 2.0'
