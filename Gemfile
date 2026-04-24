@@ -57,7 +57,7 @@ gem 'lograge', '~> 0.14'
 # ─── UTILS ────────────────────────────────────────
 gem 'interactor', '~> 3.0'
 gem 'dry-validation', '~> 1.10'
-gem 'money-rails', '~> 1.15'
+gem 'money-rails', '~> 3.0'
 gem 'pagy', '~> 8.0'
 gem 'groupdate', '~> 6.0'
 gem 'devise-security', '~> 0.18'
