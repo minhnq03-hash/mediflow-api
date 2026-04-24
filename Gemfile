@@ -67,7 +67,7 @@ gem 'omniauth-google-oauth2', '~> 1.1'
 gem 'omniauth-rails_csrf_protection', '~> 1.0'
 gem 'rswag-api'
 gem 'rswag-ui'
-gem 'connection_pool', '~> 2.4'
+gem 'connection_pool', '~> 3.0'
 gem 'pry'
 
 group :development, :test do
