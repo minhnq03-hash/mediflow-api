@@ -33,7 +33,7 @@ gem 'sidekiq', '~> 7.0'
 gem 'sidekiq-scheduler', '~> 5.0'
 
 # ─── REAL-TIME ────────────────────────────────────
-gem 'noticed', '~> 1.6'
+gem 'noticed', '~> 3.0'
 
 # ─── FILE UPLOAD ──────────────────────────────────
 gem 'image_processing', '~> 1.2'
