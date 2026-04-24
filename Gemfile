@@ -77,7 +77,7 @@ group :development, :test do
   # Testing
   gem 'rspec-rails', '~> 6.0'
   gem 'factory_bot_rails', '~> 6.4'
-  gem 'faker', '~> 3.0'
+  gem 'faker', '~> 3.8'
   gem 'shoulda-matchers', '~> 6.0'
   gem 'database_cleaner-active_record', '~> 2.0'
   gem 'simplecov', require: false
