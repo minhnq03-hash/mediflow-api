@@ -58,7 +58,7 @@ gem 'lograge', '~> 0.14'
 gem 'interactor', '~> 3.0'
 gem 'dry-validation', '~> 1.10'
 gem 'money-rails', '~> 1.15'
-gem 'pagy', '~> 8.0'
+gem 'pagy', '~> 43.4'
 gem 'groupdate', '~> 6.0'
 gem 'devise-security', '~> 0.18'
 gem 'rotp',     '~> 6.3'  # OTP generation
