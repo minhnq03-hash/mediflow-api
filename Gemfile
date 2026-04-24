@@ -62,7 +62,7 @@ gem 'pagy', '~> 8.0'
 gem 'groupdate', '~> 6.0'
 gem 'devise-security', '~> 0.18'
 gem 'rotp',     '~> 6.3'  # OTP generation
-gem 'rqrcode',  '~> 2.2'  # QR code (optional)
+gem 'rqrcode',  '~> 3.2'  # QR code (optional)
 gem 'omniauth-google-oauth2', '~> 1.1'
 gem 'omniauth-rails_csrf_protection', '~> 1.0'
 gem 'rswag-api'
