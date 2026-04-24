@@ -337,7 +337,10 @@ GEM
       omniauth (~> 2.0)
     orm_adapter (0.5.0)
     ostruct (0.6.3)
-    pagy (8.6.3)
+    pagy (43.4.4)
+      json
+      uri
+      yaml
     parallel (1.28.0)
     parser (3.3.11.1)
       ast (~> 2.4.1)
@@ -559,6 +562,7 @@ GEM
       base64
       websocket-extensions (>= 0.1.0)
     websocket-extensions (0.1.5)
+    yaml (0.4.0)
     yard (0.9.40)
     zeitwerk (2.7.5)
 
@@ -592,7 +596,7 @@ DEPENDENCIES
   noticed (~> 1.6)
   omniauth-google-oauth2 (~> 1.1)
   omniauth-rails_csrf_protection (~> 1.0)
-  pagy (~> 8.0)
+  pagy (~> 43.4)
   pg (~> 1.5)
   pg_search (~> 2.3)
   pry
