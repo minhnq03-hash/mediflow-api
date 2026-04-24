@@ -29,7 +29,7 @@ gem 'kaminari', '~> 1.2'
 gem 'versionist', '~> 2.0'
 
 # ─── BACKGROUND JOBS ──────────────────────────────
-gem 'sidekiq', '~> 7.0'
+gem 'sidekiq', '~> 7.3'
 gem 'sidekiq-scheduler', '~> 5.0'
 
 # ─── REAL-TIME ────────────────────────────────────
