@@ -431,10 +431,10 @@ GEM
     rexml (3.4.4)
     rolify (6.0.1)
     rotp (6.3.0)
-    rqrcode (2.2.0)
+    rqrcode (3.2.0)
       chunky_png (~> 1.0)
-      rqrcode_core (~> 1.0)
-    rqrcode_core (1.2.0)
+      rqrcode_core (~> 2.0)
+    rqrcode_core (2.1.0)
     rspec-core (3.13.6)
       rspec-support (~> 3.13.0)
     rspec-expectations (3.13.5)
@@ -604,7 +604,7 @@ DEPENDENCIES
   redis (~> 5.0)
   rolify (~> 6.0)
   rotp (~> 6.3)
-  rqrcode (~> 2.2)
+  rqrcode (~> 3.2)
   rspec-rails (~> 6.0)
   rswag-api
   rswag-specs
